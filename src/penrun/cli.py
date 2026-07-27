@@ -4,19 +4,18 @@
 
 import argparse
 import os
+import shlex
 import signal
 import sys
-from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
+from penrun import api
 from penrun import config as config_mod
-from penrun.batch import BatchOptions, BatchRunner
+from penrun.api import BatchOptions, InputItem, InvocationData, RunOptions
 from penrun.config import Config
 from penrun.exceptions import PenrunError, UsageError
-from penrun.locking import FileLock
 from penrun.output import log
-from penrun.runner import Runner, RunRequest
 
 _SHORT_FLAG_LEN = len("-x")
 
@@ -157,42 +156,68 @@ def _resolve_config(explicit: str | None) -> Config:
     return config_mod.load_config(chosen) if chosen else Config()
 
 
+def _sanitize_dirname(name: str) -> str:
+    name = name.strip().replace(os.sep, "_")
+    if os.altsep:
+        name = name.replace(os.altsep, "_")
+    return name if name and name not in {".", ".."} else "job"
+
+
+# The classic -T/{1} template feature: turns one raw stdin line into a full
+# command, either by substituting it into the template (which may repeat
+# {1} anywhere) or, without a template, by treating the line as a command
+# of its own.
+def _build_cmd(template: str | None, fragment: str) -> list[str] | None:
+    cmd_str = template.replace("{1}", fragment) if template else fragment
+    try:
+        cmd = shlex.split(cmd_str)
+    except ValueError as e:
+        log(f"error: invalid command '{cmd_str}': {e}")
+        return None
+    return cmd or None
+
+
+def _read_invocation_data(ns: argparse.Namespace) -> InvocationData:
+    fragments = [line for line in sys.stdin.read().splitlines() if line.strip()]
+
+    inputs: list[InputItem] = []
+    for fragment in fragments:
+        cmd = _build_cmd(ns.template, fragment)
+        if cmd is None:
+            continue
+        dirname = _sanitize_dirname(fragment) if ns.name_by_fragment else Path(cmd[0]).stem
+        inputs.append(InputItem(values=cmd, dirname=dirname))
+
+    if ns.template:
+        arg0, *argv = shlex.split(ns.template)
+    elif inputs:
+        arg0, *argv = inputs[0].values
+    else:
+        arg0, argv = "", []
+
+    return InvocationData(arg0=arg0, arg0_name=None, argv=argv, inputs=inputs)
+
+
 def _run(ns: argparse.Namespace, command: list[str]) -> int:
     config = _resolve_config(ns.config)
+    options = RunOptions(
+        config=config,
+        tag=ns.tag,
+        artifactsdir_override=Path(ns.dir) if ns.dir else None,
+        base_override=Path(ns.base) if ns.base else None,
+        chdir=ns.chdir,
+    )
 
-    lock_ctx = FileLock(Path(config.lock)) if config.lock else nullcontext()
-    with lock_ctx:
-        runner = Runner(config)
-        artifactsdir_override = Path(ns.dir) if ns.dir else None
-        base_override = Path(ns.base) if ns.base else None
-        chdir = ns.chdir
+    if ns.batch:
+        data = _read_invocation_data(ns)
+        os.environ["PENRUN_BATCH_MODE"] = "1"
+        batch = BatchOptions(jobs=ns.jobs, sleep=ns.sleep, until=ns.until)
+        return api.run_batched(data, options, named_jobs=ns.name_by_fragment, batch=batch)
 
-        if ns.batch:
-            fragments = [line for line in sys.stdin.read().splitlines() if line.strip()]
-            os.environ["PENRUN_BATCH_MODE"] = "1"
+    if not command:
+        raise UsageError("no command specified")
 
-            base_request = RunRequest(
-                cmd=[],
-                tag=ns.tag,
-                artifactsdir_override=artifactsdir_override,
-                base_override=base_override,
-                chdir=chdir,
-                name_by_fragment=ns.name_by_fragment,
-            )
-            options = BatchOptions(jobs=ns.jobs, sleep=ns.sleep, until=ns.until, template=ns.template)
-            return BatchRunner(runner, options, base_request).run(fragments)
-
-        if not command:
-            raise UsageError("no command specified")
-
-        request = RunRequest(
-            cmd=command,
-            tag=ns.tag,
-            artifactsdir_override=artifactsdir_override,
-            base_override=base_override,
-            chdir=chdir,
-        )
-        return runner.run(request)
+    return api.run(command, options)
 
 
 def main(argv: list[str] | None = None) -> int:

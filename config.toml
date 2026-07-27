@@ -17,9 +17,9 @@
 #   scriptname - basename of COMMAND without its file extension
 #   tag        - the value passed via -t, or an empty string
 #   tagsuffix  - "-TAG" if a tag was given, otherwise an empty string
-#   fragment   - the current stdin line in batch mode, otherwise an empty string
+#   fragment   - alias for jobname, kept for backwards compatibility
 #   jobname    - the per-job directory name: scriptname, or the sanitized
-#                fragment when -N/--name-by-arg is given
+#                input line when -N/--name-by-arg is given
 #   timestamp  - current time as YYYYmmdd-HHMMSS.ffffff; shared by every
 #                job of one batch run, so they can land in the same
 #                run-{timestamp} directory

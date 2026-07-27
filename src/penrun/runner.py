@@ -35,26 +35,25 @@ def _resolve_executable(cmd: list[str]) -> list[str]:
     return [exe, *cmd[1:]]
 
 
-def _sanitize_dirname(name: str) -> str:
-    name = name.strip().replace(os.sep, "_")
-    if os.altsep:
-        name = name.replace(os.altsep, "_")
-    return name if name and name not in {".", ".."} else "job"
-
-
 @dataclass(frozen=True, slots=True)
 class RunRequest:
     cmd: list[str]
     tag: str = ""
-    fragment: str | None = None
     artifactsdir_override: Path | None = None
     base_override: Path | None = None
-    chdir: bool = True
-    name_by_fragment: bool = False
+    chdir: bool = False
+    # Explicit overrides for the {scriptname}/{jobname} artifacts_template
+    # placeholders. None means: derive from cmd[0] (see _program_name).
+    scriptname: str | None = None
+    jobname: str | None = None
     mirror_to_stdout: bool = True
     # Set (along with `timestamp`) by BatchRunner so every job of one
     # batch shares a single timestamp and picks DEFAULT_BATCH_TEMPLATE.
     batch: bool = False
+    # Batch mode picked DEFAULT_BATCH_TEMPLATE_NAMED (jobs nested under the
+    # shared scriptname dir) rather than DEFAULT_BATCH_TEMPLATE (jobs named
+    # after the plain scriptname) - see -N/--name-by-arg.
+    named_jobs: bool = False
     timestamp: str | None = None
     include_env: bool = False
 
@@ -88,12 +87,13 @@ class Runner:
             artifactsdir = self._absolute(request.artifactsdir_override)
             return artifactsdir, artifactsdir.parent
 
+        jobname = request.jobname or self._program_name(request)
         placeholders = ArtifactsPlaceholders(
             base=str(self._base_dir(request)),
             scriptname=self._program_name(request),
             tag=request.tag,
-            fragment=request.fragment or "",
-            jobname=self._job_dirname(request),
+            fragment=jobname,
+            jobname=jobname,
             timestamp=request.timestamp or timestamp_now(),
         )
         template = self._config.artifacts_template or self._default_template(request)
@@ -104,17 +104,12 @@ class Runner:
     def _default_template(self, request: RunRequest) -> str:
         if not request.batch:
             return DEFAULT_TEMPLATE
-        if request.name_by_fragment:
+        if request.named_jobs:
             return DEFAULT_BATCH_TEMPLATE_NAMED
         return DEFAULT_BATCH_TEMPLATE
 
     def _program_name(self, request: RunRequest) -> str:
-        return Path(request.cmd[0]).stem
-
-    def _job_dirname(self, request: RunRequest) -> str:
-        if request.name_by_fragment and request.fragment:
-            return _sanitize_dirname(request.fragment)
-        return self._program_name(request)
+        return request.scriptname or Path(request.cmd[0]).stem
 
     def _base_dir(self, request: RunRequest) -> Path:
         base = request.base_override or self._config.artifacts_base or Path.cwd().joinpath("penrun-artifacts")
@@ -136,7 +131,7 @@ class Runner:
             return
         artifactsdir, _ = self._resolve_paths(request)
         run_dir = artifactsdir.parent
-        if request.name_by_fragment and self._config.artifacts_template is None:
+        if request.named_jobs and self._config.artifacts_template is None:
             latest_dir = run_dir.parent
         else:
             latest_dir = self._base_dir(request)

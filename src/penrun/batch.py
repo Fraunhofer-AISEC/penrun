@@ -30,11 +30,20 @@ def _format_duration(seconds: float) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class InputItem:
+    # A single batch job's fully-resolved command (values[0] is the
+    # executable) plus the artifacts directory name it should run under.
+    # Building these from raw input lines/templates is a CLI-only concern -
+    # see cli.py.
+    values: list[str]
+    dirname: str
+
+
+@dataclass(frozen=True, slots=True)
 class BatchOptions:
     jobs: int = 1
     sleep: float = 0.0
     until: bool = False
-    template: str | None = None
 
 
 class BatchRunner:
@@ -43,59 +52,50 @@ class BatchRunner:
         self._options = options
         self._base_request = base_request
 
-    def run(self, fragments: Iterable[str]) -> int:
+    def run(self, items: Iterable[InputItem]) -> int:
         # All jobs of one batch share a single timestamp, so they land
         # together under one DEFAULT_BATCH_TEMPLATE run-{timestamp} dir
         # instead of each picking their own.
-        fragments = list(fragments)
+        items = list(items)
         self._base_request = replace(self._base_request, batch=True, timestamp=timestamp_now())
-        self._update_latest(fragments)
+        self._update_latest(items)
 
         if self._options.jobs > 1:
-            return self._run_parallel(fragments)
-        return self._run_sequential(fragments)
+            return self._run_parallel(items)
+        return self._run_sequential(items)
 
-    def _update_latest(self, fragments: list[str]) -> None:
+    def _update_latest(self, items: list[InputItem]) -> None:
         # Point a single top-level LATEST at the run-{timestamp} directory
         # shared by every job of this batch, rather than each job trying
         # to maintain its own (see Runner.update_batch_latest).
-        for fragment in fragments:
-            cmd = self._build_cmd(fragment)
-            if cmd is not None:
-                request = replace(self._base_request, cmd=cmd, fragment=fragment)
-                self._runner.update_batch_latest(request)
-                return
+        if items:
+            self._runner.update_batch_latest(self._build_request(items[0]))
 
-    def _build_cmd(self, fragment: str) -> list[str] | None:
-        template = self._options.template
-        cmd_str = template.replace("{1}", fragment) if template else fragment
-        try:
-            cmd = shlex.split(cmd_str)
-        except ValueError as e:
-            log(f"error: invalid command '{cmd_str}': {e}")
-            return None
-        return cmd or None
+    def _build_request(self, item: InputItem, *, mirror_to_stdout: bool = True) -> RunRequest:
+        return replace(
+            self._base_request,
+            cmd=item.values,
+            jobname=item.dirname,
+            mirror_to_stdout=mirror_to_stdout,
+        )
 
-    def _run_sequential(self, fragments: Iterable[str]) -> int:
+    def _run_sequential(self, items: Iterable[InputItem]) -> int:
         result = 0
-        for fragment in fragments:
-            cmd = self._build_cmd(fragment)
-            if cmd is not None:
-                log(f"Starting command '{shlex.join(cmd)}'.")
-                request = replace(self._base_request, cmd=cmd, fragment=fragment)
-                ret = self._runner.run(request)
-                if ret != 0:
-                    if self._options.until:
-                        return EXIT_CODE_FAILED_FIRST
-                    result = EXIT_CODE_JOB_FAILED
+        for item in items:
+            log(f"Starting command '{shlex.join(item.values)}'.")
+            ret = self._runner.run(self._build_request(item))
+            if ret != 0:
+                if self._options.until:
+                    return EXIT_CODE_FAILED_FIRST
+                result = EXIT_CODE_JOB_FAILED
             time.sleep(self._options.sleep)
         return result
 
-    def _run_parallel(self, fragments: list[str]) -> int:
+    def _run_parallel(self, items: list[InputItem]) -> int:
         # Live terminal output is disabled for job control: interleaved
         # output from parallel jobs is unreadable anyway - only the
         # compressed OUTPUT file is kept per job.
-        total = len(fragments)
+        total = len(items)
         start = time.monotonic()
         stop = threading.Event()
         lock = threading.Lock()
@@ -117,29 +117,18 @@ class BatchRunner:
                 f"Success rate: {success_rate}."
             )
 
-        def job(fragment: str) -> int | None:
+        def job(item: InputItem) -> int | None:
             nonlocal active, finished, executed, succeeded
             if stop.is_set():
-                with lock:
-                    finished += 1
-                return None
-            cmd = self._build_cmd(fragment)
-            if cmd is None:
                 with lock:
                     finished += 1
                 return None
 
             with lock:
                 active += 1
-                progress(f"Scheduling job '{fragment}'.")
+                progress(f"Scheduling job '{shlex.join(item.values)}'.")
 
-            request = replace(
-                self._base_request,
-                cmd=cmd,
-                fragment=fragment,
-                mirror_to_stdout=False,
-            )
-            ret = self._runner.run(request)
+            ret = self._runner.run(self._build_request(item, mirror_to_stdout=False))
 
             with lock:
                 active -= 1
@@ -153,10 +142,10 @@ class BatchRunner:
         failed = False
         with ThreadPoolExecutor(max_workers=self._options.jobs) as executor:
             futures = []
-            for fragment in fragments:
+            for item in items:
                 if stop.is_set():
                     break
-                futures.append(executor.submit(job, fragment))
+                futures.append(executor.submit(job, item))
                 time.sleep(self._options.sleep)
 
             for future in futures:

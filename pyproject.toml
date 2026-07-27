@@ -21,7 +21,8 @@ penrun = "penrun.cli:main"
 dev = [
     "ruff",
     "mypy",
-    "ty"
+    "ty",
+    "reuse>=6.2.0",
 ]
 
 [tool.ruff]

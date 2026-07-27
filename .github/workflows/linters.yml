@@ -2,21 +2,65 @@
 #
 # SPDX-License-Identifier: CC0-1.0
 
-on: [push, pull_request]
+name: linters
 
-name: "Linters"
-permissions: {}
+on:
+  push:
+    branches:
+    - master
+  pull_request:
+    paths:
+    - 'pyproject.toml'
+    - 'uv.lock'
+    - '.github/**'
+    - 'src/**'
+    - 'tests/**'
 
 jobs:
   linters:
+    strategy:
+      matrix:
+        python-version: ['3.14']
+
     runs-on: ubuntu-latest
-    container: debian:stable
 
     steps:
-      - uses: actions/checkout@v3
-      - name: install linters
-        run: |
-           apt-get update && apt-get install -y git util-linux shellcheck shfmt reuse make
-      - name: run linters
-        run: |
-           make lint
+    - uses: actions/checkout@v7
+
+    - uses: ./.github/actions/setup
+      with:
+        python-version: ${{ matrix.python-version }}
+
+    - name: Run reuse lint
+      run: |
+        uv run just lint-reuse
+
+    - name: Run ruff check
+      run: |
+        uv run just lint-ruff-check
+
+    - name: Run ruff format
+      run: |
+        uv run just lint-ruff-format
+
+  type-checks:
+    strategy:
+      matrix:
+        python-version: ['3.14']
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - uses: ./.github/actions/setup
+      with:
+        python-version: ${{ matrix.python-version }}
+
+    - name: Run mypy
+      run: |
+        uv run just lint-mypy
+        
+    - name: Run ty typechecker
+      run: |
+        uv run just lint-ty
