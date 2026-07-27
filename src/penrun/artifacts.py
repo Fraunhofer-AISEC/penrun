@@ -45,7 +45,7 @@ def render_artifactsdir(template: str, placeholders: ArtifactsPlaceholders) -> P
 
 
 def timestamp_now() -> str:
-    return datetime.now().strftime("%Y%m%d-%H%M%S.%f")
+    return datetime.now().astimezone().strftime("%Y%m%d-%H%M%S.%f")
 
 
 def now_iso() -> str:
