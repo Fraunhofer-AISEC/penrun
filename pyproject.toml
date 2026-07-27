@@ -13,6 +13,10 @@ description = "Run any command inside a well-defined, timestamped artifacts dire
 requires-python = ">=3.14"
 license = { text = "Apache-2.0" }
 authors = [{ name = "AISEC Pentesting Team" }]
+maintainers = [
+    { name = "Stefan Tatschner", email = "stefan.tatschner@aisec.fraunhofer.de" },
+    { name = "Tobias Specht", email = "tobias.specht@aisec.fraunhofer.de" },
+]
 
 [project.scripts]
 penrun = "penrun.cli:main"
