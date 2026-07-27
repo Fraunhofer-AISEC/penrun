@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: AISEC Pentesting Team
+#
+# SPDX-License-Identifier: CC0-1.0
+
+[build-system]
+requires = ["uv_build>=0.9.11,<0.12.0"]
+build-backend = "uv_build"
+
+[project]
+name = "penrun"
+version = "2.0.0"
+description = "Run any command inside a well-defined, timestamped artifacts directory."
+requires-python = ">=3.14"
+license = { text = "Apache-2.0" }
+authors = [{ name = "AISEC Pentesting Team" }]
+
+[project.scripts]
+penrun = "penrun.cli:main"
+
+[project.optional-dependencies]
+dev = [
+    "ruff",
+    "mypy",
+    "ty"
+]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 110
+
+[tool.ruff.lint]
+select = [
+    "B",    # flake8-bugbear
+    "A",    # flake8-builtins
+    "ASYNC",# flake8-async
+    "C4",   # flake8-comprehensions
+    "E",    # pycodestlye
+    "F",    # pyflakes
+    "FA",   # flake8-future-annotations
+    "FLY",  # flynt
+    "FURB", # refurb
+    "I",    # isort
+    "IC",   # flake8-import-conventions
+    "LOG",  # flake8-logging
+    "PGH",  # pygrep-hooks
+    "PIE",  # flake8-pie
+    "PL",   # pylint
+    "PTH",  # flake8-use-pathlib
+    "Q",    # flake8-quotes
+    "RSE",  # flake8-raise
+    "RUF100",  # unused-noqa
+    "TD",   # flake8-todos
+    "TID",  # flake8-tidy-imports
+    "UP",   # pyupgrade
+]
+
+[tool.mypy]
+strict = true
+native_parser = true
+num_workers = 4

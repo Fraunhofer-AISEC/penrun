@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: AISEC Pentesting Team
+#
+# SPDX-License-Identifier: Apache-2.0
+
+################################################################################
+# Penrun config
+# NOTE: This file is parsed as TOML. Only plain data is allowed here;
+# arbitrary code (as the old bash config did) is not supported anymore.
+
+# If this key is set then penrun creates the artifacts folder hierarchy
+# at this location instead of $PWD/penrun-artifacts.
+#
+# artifacts_base = "/home/user/penrun-artifacts"
+
+# Template used to build the artifactsdir of a run. Available placeholders:
+#   base       - artifacts_base (or $PWD/penrun-artifacts)
+#   scriptname - basename of COMMAND without its file extension
+#   tag        - the value passed via -t, or an empty string
+#   tagsuffix  - "-TAG" if a tag was given, otherwise an empty string
+#   fragment   - the current stdin line in batch mode, otherwise an empty string
+#   jobname    - the per-job directory name: scriptname, or the sanitized
+#                fragment when -N/--name-by-arg is given
+#   timestamp  - current time as YYYYmmdd-HHMMSS.ffffff; shared by every
+#                job of one batch run, so they can land in the same
+#                run-{timestamp} directory
+#
+# If unset, the default is "{base}/{scriptname}{tagsuffix}/run-{timestamp}"
+# (job/datetime). In batch mode, all jobs of one run share a timestamp and
+# it defaults to "{base}/run-{timestamp}/{jobname}{tagsuffix}" (datetime/job)
+# instead - except with -N/--name-by-arg, where jobs are named after their
+# input line rather than the (shared) command, so it defaults to
+# "{base}/{scriptname}{tagsuffix}/run-{timestamp}/{jobname}" (job/datetime/arg)
+# to keep different commands' batches apart.
+#
+# artifacts_template = "{base}/{scriptname}{tagsuffix}/run-{timestamp}"
+
+# Lock on a specific file.
+# Useful to make sure that only one instance of penrun
+# can access a particular resource at a time.
+#
+# lock = "/path/to/lock"

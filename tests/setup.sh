@@ -4,10 +4,13 @@
 
 setup() {
 	# https://bats-core.readthedocs.io/en/stable/tutorial.html#let-s-do-some-setup
-	DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")" >/dev/null 2>&1 && pwd)"
-	PATH="$DIR/..:$PATH"
+	PROJECT_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." >/dev/null 2>&1 && pwd)"
 
 	cd "$BATS_TEST_TMPDIR" || exit 1
+}
+
+penrun() {
+	uv run --project "$PROJECT_DIR" penrun "$@"
 }
 
 trim_string() {

@@ -1,0 +1,161 @@
+# SPDX-FileCopyrightText: AISEC Pentesting Team
+#
+# SPDX-License-Identifier: Apache-2.0
+
+import os
+import shlex
+from dataclasses import dataclass
+from pathlib import Path
+
+from penrun.artifacts import (
+    ArtifactsDir,
+    ArtifactsPlaceholders,
+    now_iso,
+    render_artifactsdir,
+    timestamp_now,
+    update_latest_symlink,
+)
+from penrun.config import Config
+from penrun.process import PipelineSinks, run_pipeline
+
+DEFAULT_TEMPLATE = "{base}/{scriptname}{tagsuffix}/run-{timestamp}"
+DEFAULT_BATCH_TEMPLATE = "{base}/run-{timestamp}/{jobname}{tagsuffix}"
+# Used instead of DEFAULT_BATCH_TEMPLATE when -N/--name-by-arg is given: jobs
+# are named after their input line, so grouping them under the shared
+# run-{timestamp} dir wouldn't tell different commands' batches apart. This
+# nests run-{timestamp} under a directory named after the command instead,
+# mirroring DEFAULT_TEMPLATE's job/datetime layout.
+DEFAULT_BATCH_TEMPLATE_NAMED = "{base}/{scriptname}{tagsuffix}/run-{timestamp}/{jobname}"
+
+
+def _resolve_executable(cmd: list[str]) -> list[str]:
+    exe = cmd[0]
+    if os.sep in exe or (os.altsep and os.altsep in exe):
+        exe = str(Path(exe).resolve())
+    return [exe, *cmd[1:]]
+
+
+def _sanitize_dirname(name: str) -> str:
+    name = name.strip().replace(os.sep, "_")
+    if os.altsep:
+        name = name.replace(os.altsep, "_")
+    return name if name and name not in {".", ".."} else "job"
+
+
+@dataclass(frozen=True, slots=True)
+class RunRequest:
+    cmd: list[str]
+    tag: str = ""
+    fragment: str | None = None
+    artifactsdir_override: Path | None = None
+    base_override: Path | None = None
+    chdir: bool = True
+    name_by_fragment: bool = False
+    mirror_to_stdout: bool = True
+    # Set (along with `timestamp`) by BatchRunner so every job of one
+    # batch shares a single timestamp and picks DEFAULT_BATCH_TEMPLATE.
+    batch: bool = False
+    timestamp: str | None = None
+
+
+class Runner:
+    def __init__(self, config: Config) -> None:
+        self._config = config
+
+    def run(self, request: RunRequest) -> int:
+        cmd = request.cmd
+
+        artifactsdir, latest_dir = self._resolve_paths(request)
+        artifacts = ArtifactsDir(artifactsdir, latest_dir)
+        artifacts.create()
+
+        if request.chdir:
+            # The child's cwd is about to become artifacts.path, so a
+            # relative executable path (e.g. "./scan.sh") must be resolved
+            # against *this* process's cwd now, or the child would look
+            # for it inside artifacts.path instead.
+            cmd = _resolve_executable(cmd)
+
+        env = os.environ.copy()
+        env["PENRUN_COMMAND"] = shlex.join(cmd)
+        env["PENRUN_ARTIFACTS"] = str(artifacts.path)
+
+        return self._run_command(artifacts, cmd, env, request)
+
+    def _resolve_paths(self, request: RunRequest) -> tuple[Path, Path]:
+        if request.artifactsdir_override is not None:
+            artifactsdir = self._absolute(request.artifactsdir_override)
+            return artifactsdir, artifactsdir.parent
+
+        placeholders = ArtifactsPlaceholders(
+            base=str(self._base_dir(request)),
+            scriptname=self._program_name(request),
+            tag=request.tag,
+            fragment=request.fragment or "",
+            jobname=self._job_dirname(request),
+            timestamp=request.timestamp or timestamp_now(),
+        )
+        template = self._config.artifacts_template or self._default_template(request)
+
+        artifactsdir = self._absolute(render_artifactsdir(template, placeholders))
+        return artifactsdir, artifactsdir.parent
+
+    def _default_template(self, request: RunRequest) -> str:
+        if not request.batch:
+            return DEFAULT_TEMPLATE
+        if request.name_by_fragment:
+            return DEFAULT_BATCH_TEMPLATE_NAMED
+        return DEFAULT_BATCH_TEMPLATE
+
+    def _program_name(self, request: RunRequest) -> str:
+        return Path(request.cmd[0]).stem
+
+    def _job_dirname(self, request: RunRequest) -> str:
+        if request.name_by_fragment and request.fragment:
+            return _sanitize_dirname(request.fragment)
+        return self._program_name(request)
+
+    def _base_dir(self, request: RunRequest) -> Path:
+        base = request.base_override or self._config.artifacts_base or Path.cwd().joinpath("penrun-artifacts")
+        return self._absolute(Path(base))
+
+    def _absolute(self, path: Path) -> Path:
+        return path if path.is_absolute() else Path.cwd().joinpath(path)
+
+    def update_batch_latest(self, request: RunRequest) -> None:
+        # Batch jobs share one run-{timestamp} directory (see
+        # DEFAULT_BATCH_TEMPLATE / DEFAULT_BATCH_TEMPLATE_NAMED), so a
+        # per-job LATEST symlink placed next to it would just have every
+        # job in the batch fight over the same link. Instead, batch mode
+        # gets a single LATEST pointing at that shared run directory - at
+        # the top of the artifacts base normally, or nested under the
+        # command's own directory when -N/--name-by-arg groups jobs under
+        # DEFAULT_BATCH_TEMPLATE_NAMED instead.
+        if request.artifactsdir_override is not None:
+            return
+        artifactsdir, _ = self._resolve_paths(request)
+        run_dir = artifactsdir.parent
+        if request.name_by_fragment and self._config.artifacts_template is None:
+            latest_dir = run_dir.parent
+        else:
+            latest_dir = self._base_dir(request)
+        update_latest_symlink(latest_dir.joinpath("LATEST"), run_dir)
+
+    def _run_command(
+        self, artifacts: ArtifactsDir, cmd: list[str], env: dict[str, str], request: RunRequest
+    ) -> int:
+        artifacts.write_env(env)
+        if not request.batch:
+            artifacts.update_latest_symlink()
+
+        start = now_iso()
+        sinks = PipelineSinks(
+            raw_out_path=artifacts.output_path(),
+            mirror_to_stdout=request.mirror_to_stdout,
+        )
+        cwd = artifacts.path if request.chdir else None
+        exit_code = run_pipeline(cmd, env, sinks, cwd=cwd)
+        end = now_iso()
+
+        artifacts.write_meta(command=cmd, start_time=start, end_time=end, exit_code=exit_code)
+        return exit_code
