@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import io
 import subprocess
 import sys
 from compression import zstd
@@ -9,8 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from penrun.exceptions import CommandNotFoundError
-
-_CHUNK_SIZE = 65536
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +40,7 @@ def _pump(
     main_stdout = main_proc.stdout
 
     try:
-        for chunk in iter(lambda: main_stdout.read(_CHUNK_SIZE), b""):
+        for chunk in iter(lambda: main_stdout.read(io.DEFAULT_BUFFER_SIZE), b""):
             comp_out.write(chunk)
             if mirror_to_stdout:
                 sys.stdout.buffer.write(chunk)

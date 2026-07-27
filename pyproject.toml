@@ -8,7 +8,7 @@ build-backend = "uv_build"
 
 [project]
 name = "penrun"
-version = "2.0.0"
+version = "0.0.0"
 description = "Run any command inside a well-defined, timestamped artifacts directory."
 requires-python = ">=3.14"
 license = { text = "Apache-2.0" }
@@ -17,7 +17,7 @@ authors = [{ name = "AISEC Pentesting Team" }]
 [project.scripts]
 penrun = "penrun.cli:main"
 
-[project.optional-dependencies]
+[dependency-groups]
 dev = [
     "ruff",
     "mypy",
