@@ -45,10 +45,10 @@ OPTIONS: tuple[_OptionSpec, ...] = (
     _OptionSpec("-d", "--artifacts-dir", "dir", True, "Use artifactsdir DIR"),
     _OptionSpec(
         "-C",
-        "--no-chdir",
-        "no_chdir",
+        "--chdir",
+        "chdir",
         False,
-        "Don't run COMMAND with its cwd set to the artifacts dir (on by default)",
+        "Run COMMAND with its cwd set to the artifacts dir",
         default=False,
     ),
     _OptionSpec(
@@ -165,7 +165,7 @@ def _run(ns: argparse.Namespace, command: list[str]) -> int:
         runner = Runner(config)
         artifactsdir_override = Path(ns.dir) if ns.dir else None
         base_override = Path(ns.base) if ns.base else None
-        chdir = not ns.no_chdir
+        chdir = ns.chdir
 
         if ns.batch:
             fragments = [line for line in sys.stdin.read().splitlines() if line.strip()]

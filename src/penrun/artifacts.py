@@ -90,4 +90,4 @@ class ArtifactsDir:
         }
         if env is not None:
             meta["env"] = env
-        self.path.joinpath("META.json").write_text(json.dumps(meta))
+        self.path.joinpath("META.json").write_text(json.dumps(meta) + "\n")
