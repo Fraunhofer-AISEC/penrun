@@ -31,7 +31,7 @@ jobs:
 
     - name: Run pytest
       run: |
-        uv run just run-test-pytest
+        uv run just test-pytest
 
   bats:
     strategy:
@@ -54,4 +54,4 @@ jobs:
 
     - name: Run bats
       run: |
-        uv run just run-test-bats
+        uv run just test-bats
