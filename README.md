@@ -89,7 +89,7 @@ Single command - equivalent to `penrun -t staging curl https://example.com`:
 ```python
 import penrun
 
-options = penrun.RunOptions(config=penrun.Config(artifacts_base="/data/penrun-artifacts"), tag="staging")
+options = penrun.RunOptions(config=penrun.Config(artifacts_base="penrun-artifacts"), tag="staging")
 penrun.run(["curl", "https://example.com"], options)
 ```
 
