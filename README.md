@@ -41,6 +41,14 @@ penrun-artifacts/ls
 `LATEST` always points at the most recent run of that command, regardless of tags or where
 `artifacts_template` places the timestamped directory (see below).
 
+`penrun` sets these environment variables for COMMAND:
+
+- `PENRUN_COMMAND` - the command as run, shell-quoted.
+- `PENRUN_ARTIFACTS` - the absolute path of this run's artifacts directory.
+- `PENRUN_BATCH_MODE=1` - only in batch mode.
+- `PENRUN_PWD_CONF`/`PENRUN_GIT_ROOT_CONF`/`PENRUN_USER_CONF` - path of each config file found while
+  searching (see [Configuration](#configuration)), regardless of which one was actually used.
+
 Run `penrun -h` for the full list of flags.
 
 ## Quick start: batch mode
