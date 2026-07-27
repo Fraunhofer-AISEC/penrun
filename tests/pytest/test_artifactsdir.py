@@ -11,6 +11,7 @@ import pytest
 from penrun.artifacts import (
     ArtifactsDir,
     ArtifactsPlaceholders,
+    RunResult,
     now_iso,
     render_artifactsdir,
     timestamp_now,
@@ -116,9 +117,9 @@ def test_artifactsdir_output_path_is_output_zst_inside_the_run_dir(tmp_path: Pat
     assert ArtifactsDir(tmp_path, tmp_path).output_path() == tmp_path / "OUTPUT.zst"
 
 
-def test_artifactsdir_write_meta_without_env(tmp_path: Path) -> None:
+def test_artifactsdir_write_meta_minimal(tmp_path: Path) -> None:
     ArtifactsDir(tmp_path, tmp_path).write_meta(
-        command=["true"], start_time="start", end_time="end", exit_code=0
+        RunResult(command=["true"], start_time="start", end_time="end", exit_code=0)
     )
 
     meta = json.loads((tmp_path / "META.json").read_text())
@@ -127,11 +128,30 @@ def test_artifactsdir_write_meta_without_env(tmp_path: Path) -> None:
 
 def test_artifactsdir_write_meta_with_env(tmp_path: Path) -> None:
     ArtifactsDir(tmp_path, tmp_path).write_meta(
-        command=["true"], start_time="start", end_time="end", exit_code=1, env={"FOO": "bar"}
+        RunResult(command=["true"], start_time="start", end_time="end", exit_code=1, env={"FOO": "bar"})
     )
 
     meta = json.loads((tmp_path / "META.json").read_text())
     assert meta["env"] == {"FOO": "bar"}
+
+
+def test_artifactsdir_write_meta_with_error(tmp_path: Path) -> None:
+    ArtifactsDir(tmp_path, tmp_path).write_meta(
+        RunResult(command=["true"], start_time="start", end_time="end", exit_code=None, error="boom")
+    )
+
+    meta = json.loads((tmp_path / "META.json").read_text())
+    assert meta["exit_code"] is None
+    assert meta["error"] == "boom"
+
+
+def test_artifactsdir_write_meta_omits_error_when_empty(tmp_path: Path) -> None:
+    ArtifactsDir(tmp_path, tmp_path).write_meta(
+        RunResult(command=["true"], start_time="start", end_time="end", exit_code=0, error="")
+    )
+
+    meta = json.loads((tmp_path / "META.json").read_text())
+    assert "error" not in meta
 
 
 def test_artifactsdir_update_latest_symlink_points_at_its_own_path(tmp_path: Path) -> None:

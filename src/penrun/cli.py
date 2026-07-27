@@ -16,6 +16,7 @@ from penrun import config as config_mod
 from penrun.api import Batch, BatchJob, RunOptions
 from penrun.batch import ScheduleOptions
 from penrun.config import Config
+from penrun.constants import EXIT_CODE_EX_SOFTWARE
 from penrun.exceptions import PenrunError, UsageError
 from penrun.output import log
 
@@ -88,6 +89,14 @@ OPTIONS: tuple[_OptionSpec, ...] = (
     ),
     _OptionSpec("-t", "--tag", "tag", True, "Add a tag to this run", default=""),
     _OptionSpec("-u", "--until", "until", False, "In batch mode: stop after the first error", default=False),
+    _OptionSpec(
+        "-w",
+        "--timeout",
+        "timeout",
+        True,
+        "Kill COMMAND and raise a TimeoutError if it runs longer than this many seconds",
+        type=float,
+    ),
 )
 
 
@@ -256,6 +265,7 @@ def _run(ns: argparse.Namespace, command: list[str]) -> int:
         artifacts_base=Path(ns.base) if ns.base else None,
         chdir=ns.chdir,
         include_env=ns.include_env,
+        timeout=ns.timeout,
     )
 
     if ns.batch:
@@ -290,5 +300,8 @@ def main(argv: list[str] | None = None) -> int:
     except PenrunError as e:
         log(f"error: {e}")
         return e.exit_code
+    except TimeoutError as e:
+        log(f"error: {e}")
+        return EXIT_CODE_EX_SOFTWARE
     except KeyboardInterrupt:
         return 128 + signal.SIGINT

@@ -59,6 +59,18 @@ def update_latest_symlink(link_path: Path, target: Path) -> None:
     link_path.symlink_to(os.path.relpath(target, link_path.parent))
 
 
+@dataclass(frozen=True, slots=True)
+class RunResult:
+    command: list[str]
+    start_time: str
+    end_time: str
+    # None (along with a non-empty `error`) means the command's own exit
+    # code was never observed - e.g. it was killed for running past --timeout.
+    exit_code: int | None
+    env: dict[str, str] | None = None
+    error: str | None = None
+
+
 class ArtifactsDir:
     def __init__(self, path: Path, latest_dir: Path) -> None:
         self.path = path
@@ -73,21 +85,15 @@ class ArtifactsDir:
     def update_latest_symlink(self) -> None:
         update_latest_symlink(self._latest_dir.joinpath("LATEST"), self.path)
 
-    def write_meta(
-        self,
-        *,
-        command: list[str],
-        start_time: str,
-        end_time: str,
-        exit_code: int,
-        env: dict[str, str] | None = None,
-    ) -> None:
-        meta = {
-            "command": command,
-            "start_time": start_time,
-            "end_time": end_time,
-            "exit_code": exit_code,
+    def write_meta(self, result: RunResult) -> None:
+        meta: dict[str, object] = {
+            "command": result.command,
+            "start_time": result.start_time,
+            "end_time": result.end_time,
+            "exit_code": result.exit_code,
         }
-        if env is not None:
-            meta["env"] = env
+        if result.env is not None:
+            meta["env"] = result.env
+        if result.error:
+            meta["error"] = result.error
         self.path.joinpath("META.json").write_text(json.dumps(meta) + "\n")

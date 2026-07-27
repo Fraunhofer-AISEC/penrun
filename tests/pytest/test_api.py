@@ -5,6 +5,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from penrun import api
 from penrun.config import Config
 from penrun.constants import EXIT_CODE_FAILED_FIRST, EXIT_CODE_JOB_FAILED
@@ -28,6 +30,27 @@ def test_run_executes_the_command_and_writes_artifacts(tmp_path: Path) -> None:
 
 def test_run_returns_the_command_exit_code(tmp_path: Path) -> None:
     assert api.run(["false"], _options(tmp_path)) == 1
+
+
+def test_run_timeout_raises_and_records_the_error_in_meta(tmp_path: Path) -> None:
+    options = api.RunOptions(config=Config(artifacts_base=str(tmp_path)), timeout=0.2)
+
+    with pytest.raises(TimeoutError):
+        api.run(["sleep", "5"], options)
+
+    (run_dir,) = (tmp_path / "sleep").glob("run-*")
+    meta = json.loads((run_dir / "META.json").read_text())
+    assert meta["exit_code"] is None
+    assert "timed out" in meta["error"]
+
+
+def test_run_without_a_timeout_is_unaffected(tmp_path: Path) -> None:
+    rc = api.run(["true"], _options(tmp_path))
+
+    assert rc == 0
+    (run_dir,) = (tmp_path / "true").glob("run-*")
+    meta = json.loads((run_dir / "META.json").read_text())
+    assert "error" not in meta
 
 
 def test_run_batched_uses_each_jobs_dirname(tmp_path: Path) -> None:

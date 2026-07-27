@@ -54,3 +54,25 @@ load setup
 
 	[[ "$status" -eq 64 ]]
 }
+
+@test "-w kills a command that runs past the timeout" {
+	run timeout 5 penrun -w 0.2 sleep 5
+
+	[[ "$status" -eq 70 ]]
+	[[ "$output" == *"timed out"* ]]
+
+	local meta
+	meta="$(<penrun-artifacts/sleep/LATEST/META.json)"
+	[[ "$(jq -r '.exit_code' <<<"$meta")" == "null" ]]
+	[[ "$(jq -r '.error' <<<"$meta")" == *"timed out"* ]]
+}
+
+@test "-w does not affect a command that finishes in time" {
+	run penrun -w 5 true
+
+	[[ "$status" -eq 0 ]]
+
+	local meta
+	meta="$(<penrun-artifacts/true/LATEST/META.json)"
+	[[ "$(jq 'has("error")' <<<"$meta")" == "false" ]]
+}

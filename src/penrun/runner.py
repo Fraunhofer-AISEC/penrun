@@ -10,6 +10,7 @@ from pathlib import Path
 from penrun.artifacts import (
     ArtifactsDir,
     ArtifactsPlaceholders,
+    RunResult,
     now_iso,
     render_artifactsdir,
     timestamp_now,
@@ -56,6 +57,7 @@ class RunRequest:
     group_by_executable: bool = False
     timestamp: str | None = None
     include_env: bool = False
+    timeout: float | None = None
 
 
 class Runner:
@@ -153,15 +155,26 @@ class Runner:
             mirror_to_stdout=request.mirror_to_stdout,
         )
         cwd = artifacts.path if request.chdir else None
-        exit_code = run_pipeline(cmd, env, sinks, cwd=cwd)
-        end = now_iso()
 
-        artifacts_env = env if request.include_env else None
-        artifacts.write_meta(
-            command=cmd,
-            start_time=start,
-            end_time=end,
-            exit_code=exit_code,
-            env=artifacts_env,
-        )
-        return exit_code
+        exit_code: int | None = None
+        error: str | None = None
+        try:
+            exit_code = run_pipeline(cmd, env, sinks, cwd=cwd, timeout=request.timeout)
+            return exit_code
+        except Exception as e:
+            # Something failed on the Python side (e.g. a timeout) rather
+            # than the command itself - record it in META.json, then let
+            # the caller see the same exception it would've gotten anyway.
+            error = str(e)
+            raise
+        finally:
+            artifacts.write_meta(
+                RunResult(
+                    command=cmd,
+                    start_time=start,
+                    end_time=now_iso(),
+                    exit_code=exit_code,
+                    env=env if request.include_env else None,
+                    error=error,
+                )
+            )

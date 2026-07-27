@@ -34,7 +34,7 @@ $ tree penrun-artifacts/ls
 penrun-artifacts/ls
 ├── LATEST -> run-20260723-101334.123456
 └── run-20260723-101334.123456
-    ├── META.json  # command, start/end time, exit code, and (with -e) the environment
+    ├── META.json  # command, start/end time, exit code, environment (with -e), error (on failure)
     └── OUTPUT.zst # combined stdout+stderr, zstd-compressed
 ```
 
@@ -121,8 +121,9 @@ batch = penrun.Batch(
 penrun.run_batched(batch, options)
 ```
 
-Errors raise `penrun.PenrunError` subclasses (e.g. `penrun.CommandNotFoundError`, `penrun.ConfigError`)
-instead of exiting the process, each carrying a matching `.exit_code`.
+Errors raise `penrun.PenrunError` subclasses (e.g. `penrun.CommandNotFoundError`, `penrun.ConfigError`,
+each carrying a matching `.exit_code`) instead of exiting the process. If `RunOptions.timeout`/`-w` fires,
+COMMAND is killed and Python's built-in `TimeoutError` is raised instead.
 
 ## Configuration
 
