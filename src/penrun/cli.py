@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import argparse
+import json
 import os
 import shlex
 import signal
@@ -43,6 +44,14 @@ OPTIONS: tuple[_OptionSpec, ...] = (
     _OptionSpec("-c", "--config", "config", True, "Use this config file exclusively"),
     _OptionSpec("-d", "--artifacts-dir", "dir", True, "Use artifactsdir DIR"),
     _OptionSpec(
+        "-e",
+        "--include-env",
+        "include_env",
+        False,
+        "Include the process environment in META.json",
+        default=False,
+    ),
+    _OptionSpec(
         "-C",
         "--chdir",
         "chdir",
@@ -58,6 +67,15 @@ OPTIONS: tuple[_OptionSpec, ...] = (
         "Process this many jobs at a time (batch mode)",
         type=int,
         default=1,
+    ),
+    _OptionSpec(
+        "-J",
+        "--json",
+        "json_input",
+        False,
+        'Batch mode: read newline-delimited JSON objects ({"arg0": "...", "values": [...],'
+        ' "dirname": "..."}) instead of plain command lines; incompatible with -T',
+        default=False,
     ),
     _OptionSpec(
         "-N",
@@ -177,25 +195,55 @@ def _build_cmd(template: str | None, fragment: str) -> list[str] | None:
     return cmd or None
 
 
-def _read_invocation_data(ns: argparse.Namespace) -> InvocationData:
-    fragments = [line for line in sys.stdin.read().splitlines() if line.strip()]
-
+def _read_text_lines(ns: argparse.Namespace, lines: list[str]) -> list[InputItem]:
     inputs: list[InputItem] = []
-    for fragment in fragments:
+    for fragment in lines:
         cmd = _build_cmd(ns.template, fragment)
         if cmd is None:
             continue
-        dirname = _sanitize_dirname(fragment) if ns.name_by_fragment else Path(cmd[0]).stem
-        inputs.append(InputItem(values=cmd, dirname=dirname))
+        dirname = _sanitize_dirname(fragment) if ns.name_by_fragment else None
+        inputs.append(InputItem(values=cmd[1:], dirname=dirname, arg0=cmd[0]))
+    return inputs
 
-    if ns.template:
-        arg0, *argv = shlex.split(ns.template)
-    elif inputs:
-        arg0, *argv = inputs[0].values
+
+# The -J/--json batch input format: each line is a JSON object that already
+# is an InputItem in disguise, so - unlike the classic {1}/-T template - it
+# skips any command-building step entirely and is handed to run_batched()
+# close to verbatim. arg0 is required here (there's no shared -T/argv to
+# fall back to), dirname is optional like everywhere else.
+def _read_json_lines(lines: list[str]) -> list[InputItem]:
+    inputs: list[InputItem] = []
+    for line in lines:
+        try:
+            obj = json.loads(line)
+            if not isinstance(obj["values"], list):
+                raise TypeError("'values' must be a list")
+            arg0 = str(obj["arg0"])
+            values = [str(v) for v in obj["values"]]
+            dirname = str(obj["dirname"]) if "dirname" in obj else None
+        except (json.JSONDecodeError, KeyError, TypeError) as e:
+            log(f"error: invalid batch item '{line}': {e}")
+            continue
+        inputs.append(InputItem(values=values, dirname=dirname, arg0=arg0))
+    return inputs
+
+
+def _read_invocation_data(ns: argparse.Namespace) -> InvocationData:
+    lines = [line for line in sys.stdin.read().splitlines() if line.strip()]
+    inputs = _read_json_lines(lines) if ns.json_input else _read_text_lines(ns, lines)
+
+    # Every InputItem built above already carries its own arg0 and complete
+    # values, so InvocationData.arg0 is only a fallback that never actually
+    # applies here - and argv (a *shared* prefix) must stay empty, or it'd
+    # get prepended on top of values that are already fully resolved.
+    if not ns.json_input and ns.template:
+        arg0 = shlex.split(ns.template)[0]
+    elif inputs and inputs[0].arg0 is not None:
+        arg0 = inputs[0].arg0
     else:
-        arg0, argv = "", []
+        arg0 = ""
 
-    return InvocationData(arg0=arg0, arg0_name=None, argv=argv, inputs=inputs)
+    return InvocationData(arg0=arg0, inputs=inputs)
 
 
 def _run(ns: argparse.Namespace, command: list[str]) -> int:
@@ -206,9 +254,12 @@ def _run(ns: argparse.Namespace, command: list[str]) -> int:
         artifactsdir_override=Path(ns.dir) if ns.dir else None,
         base_override=Path(ns.base) if ns.base else None,
         chdir=ns.chdir,
+        include_env=ns.include_env,
     )
 
     if ns.batch:
+        if ns.json_input and ns.template:
+            raise UsageError("-J can't be combined with -T")
         data = _read_invocation_data(ns)
         os.environ["PENRUN_BATCH_MODE"] = "1"
         batch = BatchOptions(jobs=ns.jobs, sleep=ns.sleep, until=ns.until)

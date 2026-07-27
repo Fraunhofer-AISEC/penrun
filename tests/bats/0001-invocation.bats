@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-load setup.sh
+load setup
 
 @test "invoke penrun without parameters" {
 	mkdir foo

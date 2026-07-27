@@ -6,7 +6,4 @@
 
 set -eu
 
-# https://superuser.com/a/553236
-trap 'kill "$(jobs -p)"' SIGINT SIGTERM EXIT
-
 bats -r "$(dirname "$BASH_ARGV0")"

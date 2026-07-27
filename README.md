@@ -36,25 +36,14 @@ $ tree penrun-artifacts/ls
 penrun-artifacts/ls
 ├── LATEST -> run-20260723-101334.123456
 └── run-20260723-101334.123456
-    ├── ENV        # the environment the command ran in
-    ├── META.json  # command, start/end time, exit code
+    ├── META.json  # command, start/end time, exit code, and (with -e) the environment
     └── OUTPUT.zst # combined stdout+stderr, zstd-compressed
 ```
 
 `LATEST` always points at the most recent run of that command, regardless of tags or where
 `artifacts_template` places the timestamped directory (see below).
 
-Useful flags:
-
-- `-t TAG` - suffix the command's directory, e.g. `penrun -t staging curl https://example.com`
-  writes to `penrun-artifacts/curl-staging/...`.
-- `-B BASE` - use `BASE` instead of `./penrun-artifacts` as the base dir (overrides `artifacts_base`
-  from the config).
-- `-d DIR` - use `DIR` as the artifacts directory instead of generating one.
-- `-c FILE` - use `FILE` as the config instead of searching for one (`-c /dev/null` to disable config
-  loading entirely).
-
-Run `penrun -h` for the full list.
+Run `penrun -h` for the full list of flags.
 
 ## Quick start: batch mode
 
@@ -78,11 +67,9 @@ penrun-artifacts/curl
 ├── LATEST -> run-20260723-101334.123456
 └── run-20260723-101334.123456
     ├── example.com
-    │   ├── ENV
     │   ├── META.json
     │   └── OUTPUT.zst
     └── example.org
-        ├── ENV
         ├── META.json
         └── OUTPUT.zst
 ```
@@ -102,14 +89,56 @@ $ printf 'true\nfalse\n' | penrun -b
 $ tree penrun-artifacts/run-20260723-101334.123456
 penrun-artifacts/run-20260723-101334.123456
 ├── false
-│   ├── ENV
 │   ├── META.json
 │   └── OUTPUT.zst
 └── true
-    ├── ENV
     ├── META.json
     └── OUTPUT.zst
 ```
+
+For programmatic callers that already know each job's command and artifacts directory name, `-J`/`--json`
+reads newline-delimited JSON objects instead of plain lines, bypassing `-T`/`{1}` entirely - one
+`{"arg0": "...", "values": [...], "dirname": "..."}` per line. `arg0` is the executable, `values` are the
+args after it, and `dirname` is optional (it falls back to `arg0`'s name, same as normal mode):
+
+```console
+$ printf '%s\n' \
+    '{"arg0": "curl", "values": ["-Lo", "example.com.html", "https://example.com"], "dirname": "example.com"}' \
+    '{"arg0": "curl", "values": ["-Lo", "example.org.html", "https://example.org"], "dirname": "example.org"}' \
+  | penrun -b -J
+```
+
+## Python API
+
+`penrun` exposes the same functionality as an importable library, so other Python tools can drive it
+without going through the CLI - everything below is reachable from the top-level `penrun` import:
+
+```python
+import penrun
+
+options = penrun.RunOptions(config=penrun.Config(artifacts_base="/data/penrun-artifacts"), tag="staging")
+
+# Single command - equivalent to `penrun -t staging curl https://example.com`.
+penrun.run(["curl", "https://example.com"], options)
+
+# Batch - equivalent to the -J example above. arg0/argv are shared by every
+# job that doesn't set its own InputItem.arg0, so jobs on the same program
+# only need to spell out what actually differs between them.
+data = penrun.InvocationData(
+    arg0="curl",
+    argv=["-Lo"],
+    inputs=[
+        penrun.InputItem(values=["example.com.html", "https://example.com"], dirname="example.com"),
+        penrun.InputItem(values=["example.org.html", "https://example.org"], dirname="example.org"),
+    ],
+)
+penrun.run_batched(data, options, named_jobs=True, batch=penrun.BatchOptions(jobs=2))
+```
+
+`run()`/`run_batched()` raise `penrun.CommandNotFoundError` if COMMAND doesn't exist, instead of exiting
+the process; `penrun.load_config(path)` (used internally to parse `.penrun.toml`) raises
+`penrun.ConfigError` for a broken config file. Both are `penrun.PenrunError` subclasses, each carrying a
+matching `.exit_code` (e.g. `penrun.EXIT_CODE_JOB_FAILED`).
 
 ## Configuration
 
@@ -120,7 +149,7 @@ penrun-artifacts/run-20260723-101334.123456
 ## Development
 
 ```console
-$ just lint   # ruff, mypy, ty, shellcheck, shfmt
+$ just lint   # mypy, ty, ruff, shellcheck, reuse
 $ just fmt    # ruff format + shfmt -w
-$ just test   # bats, via `uv run penrun`
+$ just test   # pytest, and bats via `uv run penrun`
 ```

@@ -3,10 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from penrun.batch import BatchOptions, BatchRunner, InputItem
+from penrun.batch import BatchItem, BatchOptions, BatchRunner
 from penrun.config import Config
 from penrun.locking import FileLock
 from penrun.runner import Runner, RunRequest
@@ -25,22 +25,37 @@ class RunOptions:
 
 
 @dataclass(frozen=True, slots=True)
+class InputItem:
+    # The args to run after arg0 - never arg0 itself, see InvocationData.
+    values: list[str]
+    # None falls back to the effective arg0's name (see InvocationData.arg0_name).
+    dirname: str | None = None
+    # Overrides InvocationData.arg0 for just this job, so one batch can mix
+    # different executables (e.g. plain per-line commands) while jobs that
+    # share InvocationData.arg0/argv don't have to repeat them.
+    arg0: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class InvocationData:
-    # The batch's shared executable and args. Never executed directly -
-    # each job's own InputItem.values is already the complete, resolved
-    # command - but arg0/arg0_name give every job in the batch the same
-    # {scriptname} artifacts_template placeholder, and argv is available
-    # for callers that want to log/display the batch's base invocation.
-    # Turning raw stdin lines/a -T template into this shape is a CLI-only
-    # concern - see cli.py.
+    # The default executable for jobs that don't set their own InputItem.arg0.
     arg0: str
-    arg0_name: str | None
-    argv: list[str]
-    inputs: list[InputItem]
+    # Flags shared by every job, inserted between arg0 and InputItem.values.
+    argv: list[str] = field(default_factory=list)
+    # Overrides the {scriptname} artifacts_template placeholder (and the
+    # dirname fallback) for every job; None derives it from each job's own
+    # effective arg0, same as a non-batch run.
+    arg0_name: str | None = None
+    inputs: list[InputItem] = field(default_factory=list)
 
 
 def _lock(config: Config) -> nullcontext[None] | FileLock:
     return FileLock(Path(config.lock)) if config.lock else nullcontext()
+
+
+def _resolve(data: InvocationData, item: InputItem) -> BatchItem:
+    arg0 = item.arg0 if item.arg0 is not None else data.arg0
+    return BatchItem(cmd=[arg0, *data.argv, *item.values], dirname=item.dirname)
 
 
 def run(cmd: list[str], options: RunOptions | None = None, *, mirror_to_stdout: bool = True) -> int:
@@ -69,7 +84,6 @@ def run_batched(
     options = options or RunOptions()
     batch = batch or BatchOptions()
     config = options.config or Config()
-    scriptname = data.arg0_name if data.arg0_name is not None else Path(data.arg0).stem
     base_request = RunRequest(
         cmd=[],
         tag=options.tag,
@@ -77,8 +91,9 @@ def run_batched(
         base_override=options.base_override,
         chdir=options.chdir,
         include_env=options.include_env,
-        scriptname=scriptname,
+        scriptname=data.arg0_name,
         named_jobs=named_jobs,
     )
+    items = [_resolve(data, item) for item in data.inputs]
     with _lock(config):
-        return BatchRunner(Runner(config), batch, base_request).run(data.inputs)
+        return BatchRunner(Runner(config), batch, base_request).run(items)

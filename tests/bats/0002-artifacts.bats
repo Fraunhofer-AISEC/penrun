@@ -4,18 +4,29 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-load setup.sh
+load setup
 
-@test "check penrun environment variables" {
+@test "without -e, META.json has no env key" {
 	penrun true
 
+	local meta
+	meta="$(<penrun-artifacts/true/LATEST/META.json)"
+	[[ "$(jq 'has("env")' <<<"$meta")" == "false" ]]
+}
+
+@test "-e includes the process environment penrun ran in as META.json's env key" {
+	penrun -e true
+
+	local meta
+	meta="$(<penrun-artifacts/true/LATEST/META.json)"
+
 	local command
-	command="$(trim_string "$(grep PENRUN_COMMAND <penrun-artifacts/true/LATEST/ENV)")"
-	[[ "$command" == "PENRUN_COMMAND=true" ]]
+	command="$(jq -r '.env.PENRUN_COMMAND' <<<"$meta")"
+	[[ "$command" == "true" ]]
 
 	local artifacts
-	artifacts="$(trim_string "$(grep PENRUN_ARTIFACTS <penrun-artifacts/true/LATEST/ENV)")"
-	[[ "$(basename "$(dirname "${artifacts#*=}")")" == "true" ]]
+	artifacts="$(jq -r '.env.PENRUN_ARTIFACTS' <<<"$meta")"
+	[[ "$(basename "$(dirname "$artifacts")")" == "true" ]]
 }
 
 @test "check META.json file" {

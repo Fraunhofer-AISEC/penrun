@@ -1,0 +1,138 @@
+#!/usr/bin/env bats
+
+# SPDX-FileCopyrightText: AISEC Pentesting Team
+#
+# SPDX-License-Identifier: Apache-2.0
+
+load setup
+
+@test "batch mode runs every input line and groups them under one run-timestamp dir" {
+	run penrun -b <<<$'true\necho'
+
+	[[ "$status" -eq 0 ]]
+
+	local run_dir
+	run_dir="$(readlink penrun-artifacts/LATEST)"
+	[[ -d "penrun-artifacts/${run_dir}/true" ]]
+	[[ -d "penrun-artifacts/${run_dir}/echo" ]]
+}
+
+@test "batch mode: a failing job doesn't stop the rest, exit code reflects the failure" {
+	run penrun -b <<<$'true\nfalse'
+
+	[[ "$status" -eq 1 ]]
+
+	local run_dir
+	run_dir="$(readlink penrun-artifacts/LATEST)"
+	[[ -d "penrun-artifacts/${run_dir}/true" ]]
+	[[ -d "penrun-artifacts/${run_dir}/false" ]]
+}
+
+@test "-u stops scheduling further jobs after the first failure" {
+	run penrun -b -u <<<$'false\ntrue'
+
+	[[ "$status" -eq 2 ]]
+
+	local run_dir
+	run_dir="$(readlink penrun-artifacts/LATEST)"
+	[[ -d "penrun-artifacts/${run_dir}/false" ]]
+	[[ ! -d "penrun-artifacts/${run_dir}/true" ]]
+}
+
+@test "-N/-T names each job's directory after its input line, nested under the shared program" {
+	run penrun -b -N -T 'echo {1}' <<<$'alpha\nbeta'
+
+	[[ "$status" -eq 0 ]]
+
+	local run_dir
+	run_dir="$(readlink penrun-artifacts/echo/LATEST)"
+	[[ -d "penrun-artifacts/echo/${run_dir}/alpha" ]]
+	[[ -d "penrun-artifacts/echo/${run_dir}/beta" ]]
+}
+
+@test "-T repeats {1} as often as it appears in the template" {
+	penrun -b -N -T 'echo {1} says {1}' <<<'hi'
+
+	local meta
+	meta="$(<penrun-artifacts/echo/LATEST/hi/META.json)"
+	[[ "$(jq -r '.command | join(" ")' <<<"$meta")" == "echo hi says hi" ]]
+}
+
+@test "-j runs jobs in parallel and still produces one artifacts dir per job" {
+	run penrun -b -j 3 -N -T 'true' <<<$'target1\ntarget2\ntarget3'
+
+	[[ "$status" -eq 0 ]]
+
+	local run_dir
+	run_dir="$(readlink penrun-artifacts/true/LATEST)"
+	[[ -d "penrun-artifacts/true/${run_dir}/target1" ]]
+	[[ -d "penrun-artifacts/true/${run_dir}/target2" ]]
+	[[ -d "penrun-artifacts/true/${run_dir}/target3" ]]
+}
+
+@test "batch mode skips lines that don't shlex-split, but still runs the rest" {
+	run penrun -b <<<$'echo "unterminated\ntrue'
+
+	[[ "$status" -eq 0 ]]
+	[[ "$output" == *"invalid command"* ]]
+
+	local run_dir
+	run_dir="$(readlink penrun-artifacts/LATEST)"
+	[[ -d "penrun-artifacts/${run_dir}/true" ]]
+}
+
+@test "-J reads newline-delimited JSON objects as ready-made batch items" {
+	run penrun -b -J <<<'{"arg0": "echo", "values": ["alpha"], "dirname": "alpha"}
+{"arg0": "echo", "values": ["beta"], "dirname": "beta"}'
+
+	[[ "$status" -eq 0 ]]
+
+	local run_dir
+	run_dir="$(readlink penrun-artifacts/LATEST)"
+	[[ -d "penrun-artifacts/${run_dir}/alpha" ]]
+	[[ -d "penrun-artifacts/${run_dir}/beta" ]]
+
+	local meta
+	meta="$(<"penrun-artifacts/${run_dir}/alpha/META.json")"
+	[[ "$(jq -r '.command | join(" ")' <<<"$meta")" == "echo alpha" ]]
+}
+
+@test "-J allows a different arg0 per job and falls back to its name when dirname is omitted" {
+	run penrun -b -J <<<'{"arg0": "true", "values": []}
+{"arg0": "false", "values": []}'
+
+	[[ "$status" -eq 1 ]]
+
+	local run_dir
+	run_dir="$(readlink penrun-artifacts/LATEST)"
+	[[ -d "penrun-artifacts/${run_dir}/true" ]]
+	[[ -d "penrun-artifacts/${run_dir}/false" ]]
+}
+
+@test "-J skips lines that aren't valid JSON items, but still runs the rest" {
+	run penrun -b -J <<<'not json
+{"arg0": "true", "values": [], "dirname": "ok"}'
+
+	[[ "$status" -eq 0 ]]
+	[[ "$output" == *"invalid batch item"* ]]
+
+	local run_dir
+	run_dir="$(readlink penrun-artifacts/LATEST)"
+	[[ -d "penrun-artifacts/${run_dir}/ok" ]]
+}
+
+@test "-J combined with -T fails with a usage error" {
+	run penrun -b -J -T 'true {1}' <<<'{"arg0": "true", "values": [], "dirname": "x"}'
+
+	[[ "$status" -eq 64 ]]
+}
+
+@test "-J combined with -N still nests jobs under the shared program's directory" {
+	run penrun -b -J -N <<<'{"arg0": "true", "values": [], "dirname": "custom-name"}'
+
+	[[ "$status" -eq 0 ]]
+
+	local run_dir
+	run_dir="$(readlink penrun-artifacts/true/LATEST)"
+	[[ -d "penrun-artifacts/true/${run_dir}/custom-name" ]]
+}

@@ -30,13 +30,14 @@ def _format_duration(seconds: float) -> str:
 
 
 @dataclass(frozen=True, slots=True)
-class InputItem:
-    # A single batch job's fully-resolved command (values[0] is the
-    # executable) plus the artifacts directory name it should run under.
-    # Building these from raw input lines/templates is a CLI-only concern -
-    # see cli.py.
-    values: list[str]
-    dirname: str
+class BatchItem:
+    # A single batch job's fully-resolved command (cmd[0] is the executable)
+    # plus the artifacts directory name it should run under - None falls
+    # back to the executable's name, same as a non-batch run (see
+    # Runner._program_name). Resolving InvocationData/BatchItem (the public
+    # api.py shape) into this is api.py's job, not batch.py's.
+    cmd: list[str]
+    dirname: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +53,7 @@ class BatchRunner:
         self._options = options
         self._base_request = base_request
 
-    def run(self, items: Iterable[InputItem]) -> int:
+    def run(self, items: Iterable[BatchItem]) -> int:
         # All jobs of one batch share a single timestamp, so they land
         # together under one DEFAULT_BATCH_TEMPLATE run-{timestamp} dir
         # instead of each picking their own.
@@ -64,25 +65,25 @@ class BatchRunner:
             return self._run_parallel(items)
         return self._run_sequential(items)
 
-    def _update_latest(self, items: list[InputItem]) -> None:
+    def _update_latest(self, items: list[BatchItem]) -> None:
         # Point a single top-level LATEST at the run-{timestamp} directory
         # shared by every job of this batch, rather than each job trying
         # to maintain its own (see Runner.update_batch_latest).
         if items:
             self._runner.update_batch_latest(self._build_request(items[0]))
 
-    def _build_request(self, item: InputItem, *, mirror_to_stdout: bool = True) -> RunRequest:
+    def _build_request(self, item: BatchItem, *, mirror_to_stdout: bool = True) -> RunRequest:
         return replace(
             self._base_request,
-            cmd=item.values,
+            cmd=item.cmd,
             jobname=item.dirname,
             mirror_to_stdout=mirror_to_stdout,
         )
 
-    def _run_sequential(self, items: Iterable[InputItem]) -> int:
+    def _run_sequential(self, items: Iterable[BatchItem]) -> int:
         result = 0
         for item in items:
-            log(f"Starting command '{shlex.join(item.values)}'.")
+            log(f"Starting command '{shlex.join(item.cmd)}'.")
             ret = self._runner.run(self._build_request(item))
             if ret != 0:
                 if self._options.until:
@@ -91,7 +92,7 @@ class BatchRunner:
             time.sleep(self._options.sleep)
         return result
 
-    def _run_parallel(self, items: list[InputItem]) -> int:
+    def _run_parallel(self, items: list[BatchItem]) -> int:
         # Live terminal output is disabled for job control: interleaved
         # output from parallel jobs is unreadable anyway - only the
         # compressed OUTPUT file is kept per job.
@@ -117,7 +118,7 @@ class BatchRunner:
                 f"Success rate: {success_rate}."
             )
 
-        def job(item: InputItem) -> int | None:
+        def job(item: BatchItem) -> int | None:
             nonlocal active, finished, executed, succeeded
             if stop.is_set():
                 with lock:
@@ -126,7 +127,7 @@ class BatchRunner:
 
             with lock:
                 active += 1
-                progress(f"Scheduling job '{shlex.join(item.values)}'.")
+                progress(f"Scheduling job '{shlex.join(item.cmd)}'.")
 
             ret = self._runner.run(self._build_request(item, mirror_to_stdout=False))
 

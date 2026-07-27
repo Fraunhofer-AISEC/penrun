@@ -2,14 +2,31 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from penrun.api import InputItem, InvocationData, RunOptions, run, run_batched
-from penrun.batch import BatchOptions
+from penrun.api import BatchOptions, InputItem, InvocationData, RunOptions, run, run_batched
+from penrun.config import Config, load_config
+from penrun.constants import (
+    EXIT_CODE_EX_SOFTWARE,
+    EXIT_CODE_EX_USAGE,
+    EXIT_CODE_FAILED_FIRST,
+    EXIT_CODE_JOB_FAILED,
+)
+from penrun.exceptions import CommandNotFoundError, ConfigError, PenrunError, UsageError
 
 __all__ = [
+    "EXIT_CODE_EX_SOFTWARE",
+    "EXIT_CODE_EX_USAGE",
+    "EXIT_CODE_FAILED_FIRST",
+    "EXIT_CODE_JOB_FAILED",
     "BatchOptions",
+    "CommandNotFoundError",
+    "Config",
+    "ConfigError",
     "InputItem",
     "InvocationData",
+    "PenrunError",
     "RunOptions",
+    "UsageError",
+    "load_config",
     "run",
     "run_batched",
 ]
