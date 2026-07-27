@@ -133,10 +133,10 @@ wheels = [
 
 [[package]]
 name = "penrun"
-version = "2.0.0"
+version = "0.0.0"
 source = { editable = "." }
 
-[package.optional-dependencies]
+[package.dev-dependencies]
 dev = [
     { name = "mypy" },
     { name = "ruff" },
@@ -144,12 +144,13 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [
-    { name = "mypy", marker = "extra == 'dev'" },
-    { name = "ruff", marker = "extra == 'dev'" },
-    { name = "ty", marker = "extra == 'dev'" },
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy" },
+    { name = "ruff" },
+    { name = "ty" },
 ]
-provides-extras = ["dev"]
 
 [[package]]
 name = "ruff"

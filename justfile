@@ -9,7 +9,7 @@ lint:
     find . \( -iname "*.sh" -or -iname "*.bats" \) | xargs shfmt -d
 
 fmt:
-    find src \( -iname "*.sh" -or -iname "*.bats" \) | xargs shfmt -w
+    # find src \( -iname "*.sh" -or -iname "*.bats" \) | xargs shfmt -w
     ruff check --fix-only
     ruff format
 

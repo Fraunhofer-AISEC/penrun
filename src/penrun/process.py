@@ -45,7 +45,7 @@ def _pump(
             if mirror_to_stdout:
                 sys.stdout.buffer.write(chunk)
                 sys.stdout.buffer.flush()
-    except (BrokenPipeError, KeyboardInterrupt):
+    except BrokenPipeError, KeyboardInterrupt:
         pass
     finally:
         main_stdout.close()

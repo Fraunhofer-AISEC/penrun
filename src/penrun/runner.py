@@ -56,6 +56,7 @@ class RunRequest:
     # batch shares a single timestamp and picks DEFAULT_BATCH_TEMPLATE.
     batch: bool = False
     timestamp: str | None = None
+    include_env: bool = False
 
 
 class Runner:
@@ -142,9 +143,12 @@ class Runner:
         update_latest_symlink(latest_dir.joinpath("LATEST"), run_dir)
 
     def _run_command(
-        self, artifacts: ArtifactsDir, cmd: list[str], env: dict[str, str], request: RunRequest
+        self,
+        artifacts: ArtifactsDir,
+        cmd: list[str],
+        env: dict[str, str],
+        request: RunRequest,
     ) -> int:
-        artifacts.write_env(env)
         if not request.batch:
             artifacts.update_latest_symlink()
 
@@ -157,5 +161,12 @@ class Runner:
         exit_code = run_pipeline(cmd, env, sinks, cwd=cwd)
         end = now_iso()
 
-        artifacts.write_meta(command=cmd, start_time=start, end_time=end, exit_code=exit_code)
+        artifacts_env = env if request.include_env else None
+        artifacts.write_meta(
+            command=cmd,
+            start_time=start,
+            end_time=end,
+            exit_code=exit_code,
+            env=artifacts_env,
+        )
         return exit_code

@@ -74,7 +74,7 @@ def _git_root_config() -> Path | None:
             text=True,
             check=True,
         )
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except subprocess.CalledProcessError, FileNotFoundError:
         return None
 
     conf = Path(result.stdout.strip()).joinpath(CONFIG_FILENAME)

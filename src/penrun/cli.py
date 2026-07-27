@@ -69,9 +69,7 @@ OPTIONS: tuple[_OptionSpec, ...] = (
         default=False,
     ),
     _OptionSpec("-t", "--tag", "tag", True, "Add a tag to this run", default=""),
-    _OptionSpec(
-        "-u", "--until", "until", False, "In batch mode: stop after the first error", default=False
-    ),
+    _OptionSpec("-u", "--until", "until", False, "In batch mode: stop after the first error", default=False),
 )
 
 

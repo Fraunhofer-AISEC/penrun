@@ -70,17 +70,24 @@ class ArtifactsDir:
     def output_path(self) -> Path:
         return self.path.joinpath("OUTPUT.zst")
 
-    def write_env(self, env: dict[str, str]) -> None:
-        self.path.joinpath("ENV").write_text("".join(f"{k}={v}\n" for k, v in env.items()))
-
     def update_latest_symlink(self) -> None:
         update_latest_symlink(self._latest_dir.joinpath("LATEST"), self.path)
 
-    def write_meta(self, *, command: list[str], start_time: str, end_time: str, exit_code: int) -> None:
+    def write_meta(
+        self,
+        *,
+        command: list[str],
+        start_time: str,
+        end_time: str,
+        exit_code: int,
+        env: dict[str, str] | None = None,
+    ) -> None:
         meta = {
             "command": command,
             "start_time": start_time,
             "end_time": end_time,
             "exit_code": exit_code,
         }
+        if env is not None:
+            meta["env"] = env
         self.path.joinpath("META.json").write_text(json.dumps(meta))
