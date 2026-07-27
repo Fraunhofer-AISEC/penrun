@@ -13,7 +13,8 @@ from pathlib import Path
 
 from penrun import api
 from penrun import config as config_mod
-from penrun.api import BatchOptions, InputItem, InvocationData, RunOptions
+from penrun.api import Batch, BatchJob, RunOptions
+from penrun.batch import ScheduleOptions
 from penrun.config import Config
 from penrun.exceptions import PenrunError, UsageError
 from penrun.output import log
@@ -73,7 +74,7 @@ OPTIONS: tuple[_OptionSpec, ...] = (
         "--json",
         "json_input",
         False,
-        'Batch mode: read newline-delimited JSON objects ({"arg0": "...", "values": [...],'
+        'Batch mode: read newline-delimited JSON objects ({"executable": "...", "args": [...],'
         ' "dirname": "..."}) instead of plain command lines; incompatible with -T',
         default=False,
     ),
@@ -195,55 +196,55 @@ def _build_cmd(template: str | None, fragment: str) -> list[str] | None:
     return cmd or None
 
 
-def _read_text_lines(ns: argparse.Namespace, lines: list[str]) -> list[InputItem]:
-    inputs: list[InputItem] = []
+def _read_text_lines(ns: argparse.Namespace, lines: list[str]) -> list[BatchJob]:
+    jobs: list[BatchJob] = []
     for fragment in lines:
         cmd = _build_cmd(ns.template, fragment)
         if cmd is None:
             continue
         dirname = _sanitize_dirname(fragment) if ns.name_by_fragment else None
-        inputs.append(InputItem(values=cmd[1:], dirname=dirname, arg0=cmd[0]))
-    return inputs
+        jobs.append(BatchJob(args=cmd[1:], dirname=dirname, executable=cmd[0]))
+    return jobs
 
 
 # The -J/--json batch input format: each line is a JSON object that already
-# is an InputItem in disguise, so - unlike the classic {1}/-T template - it
+# is a BatchJob in disguise, so - unlike the classic {1}/-T template - it
 # skips any command-building step entirely and is handed to run_batched()
-# close to verbatim. arg0 is required here (there's no shared -T/argv to
-# fall back to), dirname is optional like everywhere else.
-def _read_json_lines(lines: list[str]) -> list[InputItem]:
-    inputs: list[InputItem] = []
+# close to verbatim. "executable" is required here (there's no shared -T/
+# shared_args to fall back to), "dirname" is optional like everywhere else.
+def _read_json_lines(lines: list[str]) -> list[BatchJob]:
+    jobs: list[BatchJob] = []
     for line in lines:
         try:
             obj = json.loads(line)
-            if not isinstance(obj["values"], list):
-                raise TypeError("'values' must be a list")
-            arg0 = str(obj["arg0"])
-            values = [str(v) for v in obj["values"]]
+            if not isinstance(obj["args"], list):
+                raise TypeError("'args' must be a list")
+            executable = str(obj["executable"])
+            args = [str(v) for v in obj["args"]]
             dirname = str(obj["dirname"]) if "dirname" in obj else None
         except (json.JSONDecodeError, KeyError, TypeError) as e:
             log(f"error: invalid batch item '{line}': {e}")
             continue
-        inputs.append(InputItem(values=values, dirname=dirname, arg0=arg0))
-    return inputs
+        jobs.append(BatchJob(args=args, dirname=dirname, executable=executable))
+    return jobs
 
 
-def _read_invocation_data(ns: argparse.Namespace) -> InvocationData:
+def _read_batch(ns: argparse.Namespace) -> Batch:
     lines = [line for line in sys.stdin.read().splitlines() if line.strip()]
-    inputs = _read_json_lines(lines) if ns.json_input else _read_text_lines(ns, lines)
+    jobs = _read_json_lines(lines) if ns.json_input else _read_text_lines(ns, lines)
 
-    # Every InputItem built above already carries its own arg0 and complete
-    # values, so InvocationData.arg0 is only a fallback that never actually
-    # applies here - and argv (a *shared* prefix) must stay empty, or it'd
-    # get prepended on top of values that are already fully resolved.
+    # Every BatchJob built above already carries its own executable and
+    # complete args, so Batch.executable is only a fallback that never
+    # actually applies here - and shared_args (a *shared* prefix) must stay
+    # empty, or it'd get prepended on top of args that are already resolved.
     if not ns.json_input and ns.template:
-        arg0 = shlex.split(ns.template)[0]
-    elif inputs and inputs[0].arg0 is not None:
-        arg0 = inputs[0].arg0
+        executable = shlex.split(ns.template)[0]
+    elif jobs and jobs[0].executable is not None:
+        executable = jobs[0].executable
     else:
-        arg0 = ""
+        executable = ""
 
-    return InvocationData(arg0=arg0, inputs=inputs)
+    return Batch(executable=executable, jobs=jobs)
 
 
 def _run(ns: argparse.Namespace, command: list[str]) -> int:
@@ -251,8 +252,8 @@ def _run(ns: argparse.Namespace, command: list[str]) -> int:
     options = RunOptions(
         config=config,
         tag=ns.tag,
-        artifactsdir_override=Path(ns.dir) if ns.dir else None,
-        base_override=Path(ns.base) if ns.base else None,
+        artifacts_dir=Path(ns.dir) if ns.dir else None,
+        artifacts_base=Path(ns.base) if ns.base else None,
         chdir=ns.chdir,
         include_env=ns.include_env,
     )
@@ -260,10 +261,10 @@ def _run(ns: argparse.Namespace, command: list[str]) -> int:
     if ns.batch:
         if ns.json_input and ns.template:
             raise UsageError("-J can't be combined with -T")
-        data = _read_invocation_data(ns)
+        batch = _read_batch(ns)
         os.environ["PENRUN_BATCH_MODE"] = "1"
-        batch = BatchOptions(jobs=ns.jobs, sleep=ns.sleep, until=ns.until)
-        return api.run_batched(data, options, named_jobs=ns.name_by_fragment, batch=batch)
+        schedule = ScheduleOptions(max_workers=ns.jobs, sleep=ns.sleep, fail_fast=ns.until)
+        return api.run_batched(batch, options, group_by_executable=ns.name_by_fragment, schedule=schedule)
 
     if not command:
         raise UsageError("no command specified")

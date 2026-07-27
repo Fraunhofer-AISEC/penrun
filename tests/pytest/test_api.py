@@ -30,16 +30,16 @@ def test_run_returns_the_command_exit_code(tmp_path: Path) -> None:
     assert api.run(["false"], _options(tmp_path)) == 1
 
 
-def test_run_batched_uses_each_items_dirname(tmp_path: Path) -> None:
-    data = api.InvocationData(
-        arg0="true",
-        inputs=[
-            api.InputItem(values=[], dirname="job-a"),
-            api.InputItem(values=[], dirname="job-b"),
+def test_run_batched_uses_each_jobs_dirname(tmp_path: Path) -> None:
+    batch = api.Batch(
+        executable="true",
+        jobs=[
+            api.BatchJob(args=[], dirname="job-a"),
+            api.BatchJob(args=[], dirname="job-b"),
         ],
     )
 
-    rc = api.run_batched(data, _options(tmp_path))
+    rc = api.run_batched(batch, _options(tmp_path))
 
     assert rc == 0
     (run_dir,) = tmp_path.glob("run-*")
@@ -47,17 +47,17 @@ def test_run_batched_uses_each_items_dirname(tmp_path: Path) -> None:
     assert (run_dir / "job-b").is_dir()
 
 
-def test_run_batched_shares_arg0_and_argv_across_jobs(tmp_path: Path) -> None:
-    data = api.InvocationData(
-        arg0="echo",
-        argv=["-n"],
-        inputs=[
-            api.InputItem(values=["alpha"], dirname="job-a"),
-            api.InputItem(values=["beta"], dirname="job-b"),
+def test_run_batched_shares_executable_and_shared_args_across_jobs(tmp_path: Path) -> None:
+    batch = api.Batch(
+        executable="echo",
+        shared_args=["-n"],
+        jobs=[
+            api.BatchJob(args=["alpha"], dirname="job-a"),
+            api.BatchJob(args=["beta"], dirname="job-b"),
         ],
     )
 
-    rc = api.run_batched(data, _options(tmp_path))
+    rc = api.run_batched(batch, _options(tmp_path))
 
     assert rc == 0
     (run_dir,) = tmp_path.glob("run-*")
@@ -67,16 +67,16 @@ def test_run_batched_shares_arg0_and_argv_across_jobs(tmp_path: Path) -> None:
     assert meta_b["command"] == ["echo", "-n", "beta"]
 
 
-def test_run_batched_per_item_arg0_overrides_the_shared_default(tmp_path: Path) -> None:
-    data = api.InvocationData(
-        arg0="true",
-        inputs=[
-            api.InputItem(values=[], dirname="job-a"),
-            api.InputItem(values=[], dirname="job-b", arg0="false"),
+def test_run_batched_per_job_executable_overrides_the_shared_default(tmp_path: Path) -> None:
+    batch = api.Batch(
+        executable="true",
+        jobs=[
+            api.BatchJob(args=[], dirname="job-a"),
+            api.BatchJob(args=[], dirname="job-b", executable="false"),
         ],
     )
 
-    rc = api.run_batched(data, _options(tmp_path))
+    rc = api.run_batched(batch, _options(tmp_path))
 
     assert rc == EXIT_CODE_JOB_FAILED
     (run_dir,) = tmp_path.glob("run-*")
@@ -86,24 +86,24 @@ def test_run_batched_per_item_arg0_overrides_the_shared_default(tmp_path: Path) 
     assert meta_b["command"] == ["false"]
 
 
-def test_run_batched_missing_dirname_falls_back_to_the_arg0_name(tmp_path: Path) -> None:
-    data = api.InvocationData(arg0="/usr/bin/true", inputs=[api.InputItem(values=[])])
+def test_run_batched_missing_dirname_falls_back_to_the_executables_name(tmp_path: Path) -> None:
+    batch = api.Batch(executable="/usr/bin/true", jobs=[api.BatchJob(args=[])])
 
-    rc = api.run_batched(data, _options(tmp_path))
+    rc = api.run_batched(batch, _options(tmp_path))
 
     assert rc == 0
     (run_dir,) = tmp_path.glob("run-*")
     assert (run_dir / "true").is_dir()
 
 
-def test_run_batched_named_jobs_nests_under_arg0_name(tmp_path: Path) -> None:
-    data = api.InvocationData(
-        arg0="/usr/bin/true",
-        arg0_name="mytool",
-        inputs=[api.InputItem(values=[], dirname="job-a")],
+def test_run_batched_group_by_executable_nests_under_executable_name(tmp_path: Path) -> None:
+    batch = api.Batch(
+        executable="/usr/bin/true",
+        executable_name="mytool",
+        jobs=[api.BatchJob(args=[], dirname="job-a")],
     )
 
-    rc = api.run_batched(data, _options(tmp_path), named_jobs=True)
+    rc = api.run_batched(batch, _options(tmp_path), group_by_executable=True)
 
     assert rc == 0
     (run_dir,) = (tmp_path / "mytool").glob("run-*")
@@ -111,27 +111,27 @@ def test_run_batched_named_jobs_nests_under_arg0_name(tmp_path: Path) -> None:
 
 
 def test_run_batched_aggregates_job_failures(tmp_path: Path) -> None:
-    data = api.InvocationData(
-        arg0="true",
-        inputs=[
-            api.InputItem(values=[], dirname="job-a"),
-            api.InputItem(values=[], dirname="job-b", arg0="false"),
+    batch = api.Batch(
+        executable="true",
+        jobs=[
+            api.BatchJob(args=[], dirname="job-a"),
+            api.BatchJob(args=[], dirname="job-b", executable="false"),
         ],
     )
 
-    assert api.run_batched(data, _options(tmp_path)) == EXIT_CODE_JOB_FAILED
+    assert api.run_batched(batch, _options(tmp_path)) == EXIT_CODE_JOB_FAILED
 
 
-def test_run_batched_until_stops_after_the_first_failure(tmp_path: Path) -> None:
-    data = api.InvocationData(
-        arg0="false",
-        inputs=[
-            api.InputItem(values=[], dirname="job-a"),
-            api.InputItem(values=[], dirname="job-b", arg0="true"),
+def test_run_batched_fail_fast_stops_after_the_first_failure(tmp_path: Path) -> None:
+    batch = api.Batch(
+        executable="false",
+        jobs=[
+            api.BatchJob(args=[], dirname="job-a"),
+            api.BatchJob(args=[], dirname="job-b", executable="true"),
         ],
     )
 
-    rc = api.run_batched(data, _options(tmp_path), batch=api.BatchOptions(until=True))
+    rc = api.run_batched(batch, _options(tmp_path), schedule=api.ScheduleOptions(fail_fast=True))
 
     assert rc == EXIT_CODE_FAILED_FIRST
     (run_dir,) = tmp_path.glob("run-*")

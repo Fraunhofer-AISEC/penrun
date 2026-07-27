@@ -10,8 +10,7 @@ This tool was initially rescued from the gallia [commit history](https://github.
 
 `penrun` runs any command inside a well-defined, timestamped artifacts directory. Point it at a test,
 scan, or anything else you invoke repeatedly, and every run gets its own directory with the command's
-compressed output, its exit code, and the environment it ran in - so results are never overwritten and
-old runs stay reproducible.
+compressed output and exit code - so results are never overwritten and old runs stay reproducible.
 
 ## Requirements
 
@@ -20,11 +19,10 @@ Python 3.14+, standard library only. No runtime dependencies.
 ## Installation
 
 ```console
-$ pip install .
+$ uvx penrun -h
 ```
 
-This registers a `penrun` console script. Without installing, `uv run penrun` works straight out of a
-checkout (used by the test suite and examples below).
+Without installing, `uv run penrun` also works straight out of a checkout.
 
 ## Quick start: normal mode
 
@@ -47,98 +45,84 @@ Run `penrun -h` for the full list of flags.
 
 ## Quick start: batch mode
 
-Batch mode (`-b`) reads a command - or command fragment - per line from stdin and runs each one through
-`penrun`, sequentially by default:
+Batch mode (`-b`) reads a command - or command fragment - per line from stdin and runs each one,
+sequentially by default (`-j N` for up to `N` in parallel):
 
 ```console
 $ printf 'true\nfalse\ntrue\n' | penrun -b
 ```
 
 Pass `-T` with a template to turn plain input lines into full commands; `{1}` is replaced with the
-line (and may appear more than once). Every job here runs `curl`, so without `-N` they'd all land in
-the same `curl/` directory and overwrite each other; `-N` names each job's directory after its input
-line instead of the program name, keeping them apart under a `run-<timestamp>` directory nested inside
-the command's own `curl/` directory:
+line. Since every job below runs `curl`, add `-N` to name each job's directory after its input line
+instead of the program name - otherwise they'd all land in the same `curl/` directory:
 
 ```console
 $ printf 'example.com\nexample.org\n' | penrun -b -N -T 'curl -Lo {1}.html https://{1}'
-$ tree penrun-artifacts/curl
+$ tree -L 2 penrun-artifacts/curl
 penrun-artifacts/curl
 ├── LATEST -> run-20260723-101334.123456
 └── run-20260723-101334.123456
     ├── example.com
-    │   ├── META.json
-    │   └── OUTPUT.zst
     └── example.org
-        ├── META.json
-        └── OUTPUT.zst
-```
-
-Add `-j N` to run up to `N` jobs in parallel, `-S SEC` to sleep between starting jobs, and `-u` to stop
-scheduling new jobs after the first failure:
-
-```console
-$ printf 'target1\ntarget2\ntarget3\n' | penrun -b -j 3 -T 'nmap -oA {1} {1}'
-```
-
-All jobs of one batch run share a single timestamp and land together under
-`penrun-artifacts/run-<timestamp>/<command>/`, so a batch's results stay grouped in one place:
-
-```console
-$ printf 'true\nfalse\n' | penrun -b
-$ tree penrun-artifacts/run-20260723-101334.123456
-penrun-artifacts/run-20260723-101334.123456
-├── false
-│   ├── META.json
-│   └── OUTPUT.zst
-└── true
-    ├── META.json
-    └── OUTPUT.zst
 ```
 
 For programmatic callers that already know each job's command and artifacts directory name, `-J`/`--json`
-reads newline-delimited JSON objects instead of plain lines, bypassing `-T`/`{1}` entirely - one
-`{"arg0": "...", "values": [...], "dirname": "..."}` per line. `arg0` is the executable, `values` are the
-args after it, and `dirname` is optional (it falls back to `arg0`'s name, same as normal mode):
+reads newline-delimited JSON objects instead of plain lines - one `{"executable": "...", "args": [...],
+"dirname": "..."}` per line (`dirname` is optional, falling back to `executable`'s name):
 
 ```console
 $ printf '%s\n' \
-    '{"arg0": "curl", "values": ["-Lo", "example.com.html", "https://example.com"], "dirname": "example.com"}' \
-    '{"arg0": "curl", "values": ["-Lo", "example.org.html", "https://example.org"], "dirname": "example.org"}' \
+    '{"executable": "curl", "args": ["-Lo", "example.com.html", "https://example.com"], "dirname": "example.com"}' \
+    '{"executable": "curl", "args": ["-Lo", "example.org.html", "https://example.org"], "dirname": "example.org"}' \
   | penrun -b -J
 ```
+
+Run `penrun -h` for the rest of the batch flags (`-S`, `-u`, ...).
 
 ## Python API
 
 `penrun` exposes the same functionality as an importable library, so other Python tools can drive it
-without going through the CLI - everything below is reachable from the top-level `penrun` import:
+without going through the CLI.
+
+Single command - equivalent to `penrun -t staging curl https://example.com`:
 
 ```python
 import penrun
 
 options = penrun.RunOptions(config=penrun.Config(artifacts_base="/data/penrun-artifacts"), tag="staging")
-
-# Single command - equivalent to `penrun -t staging curl https://example.com`.
 penrun.run(["curl", "https://example.com"], options)
-
-# Batch - equivalent to the -J example above. arg0/argv are shared by every
-# job that doesn't set its own InputItem.arg0, so jobs on the same program
-# only need to spell out what actually differs between them.
-data = penrun.InvocationData(
-    arg0="curl",
-    argv=["-Lo"],
-    inputs=[
-        penrun.InputItem(values=["example.com.html", "https://example.com"], dirname="example.com"),
-        penrun.InputItem(values=["example.org.html", "https://example.org"], dirname="example.org"),
-    ],
-)
-penrun.run_batched(data, options, named_jobs=True, batch=penrun.BatchOptions(jobs=2))
 ```
 
-`run()`/`run_batched()` raise `penrun.CommandNotFoundError` if COMMAND doesn't exist, instead of exiting
-the process; `penrun.load_config(path)` (used internally to parse `.penrun.toml`) raises
-`penrun.ConfigError` for a broken config file. Both are `penrun.PenrunError` subclasses, each carrying a
-matching `.exit_code` (e.g. `penrun.EXIT_CODE_JOB_FAILED`).
+Batch, every job running the same program - equivalent to the `-J` example above:
+
+```python
+batch = penrun.Batch(
+    executable="curl",
+    shared_args=["-Lo"],
+    jobs=[
+        penrun.BatchJob(args=["example.com.html", "https://example.com"], dirname="example.com"),
+        penrun.BatchJob(args=["example.org.html", "https://example.org"], dirname="example.org"),
+    ],
+)
+penrun.run_batched(batch, options, group_by_executable=True, schedule=penrun.ScheduleOptions(max_workers=2))
+```
+
+Batch mixing completely different programs, by overriding `executable` on the jobs that don't run
+`Batch.executable`:
+
+```python
+batch = penrun.Batch(
+    executable="nmap",
+    jobs=[
+        penrun.BatchJob(args=["-oA", "scan", "example.com"], dirname="nmap"),
+        penrun.BatchJob(executable="curl", args=["-I", "https://example.com"], dirname="curl-head"),
+    ],
+)
+penrun.run_batched(batch, options)
+```
+
+Errors raise `penrun.PenrunError` subclasses (e.g. `penrun.CommandNotFoundError`, `penrun.ConfigError`)
+instead of exiting the process, each carrying a matching `.exit_code`.
 
 ## Configuration
 
@@ -149,7 +133,7 @@ matching `.exit_code` (e.g. `penrun.EXIT_CODE_JOB_FAILED`).
 ## Development
 
 ```console
-$ just lint   # mypy, ty, ruff, shellcheck, reuse
-$ just fmt    # ruff format + shfmt -w
-$ just test   # pytest, and bats via `uv run penrun`
+$ just lint
+$ just fmt
+$ just test
 ```

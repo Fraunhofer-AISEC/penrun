@@ -4,15 +4,15 @@
 
 from pathlib import Path
 
-from penrun.batch import BatchItem, BatchOptions, BatchRunner
+from penrun.batch import BatchItem, BatchRunner, ScheduleOptions
 from penrun.config import Config
 from penrun.constants import EXIT_CODE_FAILED_FIRST, EXIT_CODE_JOB_FAILED
 from penrun.runner import Runner, RunRequest
 
 
-def _run_batch(tmp_path: Path, items: list[BatchItem], options: BatchOptions | None = None) -> int:
+def _run_batch(tmp_path: Path, items: list[BatchItem], options: ScheduleOptions | None = None) -> int:
     runner = Runner(Config(artifacts_base=str(tmp_path)))
-    return BatchRunner(runner, options or BatchOptions(), RunRequest(cmd=[])).run(items)
+    return BatchRunner(runner, options or ScheduleOptions(), RunRequest(cmd=[])).run(items)
 
 
 def _run_dir(tmp_path: Path) -> Path:
@@ -57,7 +57,7 @@ def test_until_stops_scheduling_after_the_first_failure(tmp_path: Path) -> None:
         BatchItem(cmd=["true"], dirname="job-b"),
     ]
 
-    rc = _run_batch(tmp_path, items, BatchOptions(until=True))
+    rc = _run_batch(tmp_path, items, ScheduleOptions(fail_fast=True))
 
     assert rc == EXIT_CODE_FAILED_FIRST
     run_dir = _run_dir(tmp_path)
@@ -68,7 +68,7 @@ def test_until_stops_scheduling_after_the_first_failure(tmp_path: Path) -> None:
 def test_parallel_jobs_all_run_regardless_of_order(tmp_path: Path) -> None:
     items = [BatchItem(cmd=["true"], dirname=f"job-{i}") for i in range(5)]
 
-    rc = _run_batch(tmp_path, items, BatchOptions(jobs=5))
+    rc = _run_batch(tmp_path, items, ScheduleOptions(max_workers=5))
 
     assert rc == 0
     run_dir = _run_dir(tmp_path)
@@ -81,7 +81,7 @@ def test_parallel_batch_aggregates_failures(tmp_path: Path) -> None:
         BatchItem(cmd=["false"], dirname="job-b"),
     ]
 
-    rc = _run_batch(tmp_path, items, BatchOptions(jobs=2))
+    rc = _run_batch(tmp_path, items, ScheduleOptions(max_workers=2))
 
     assert rc == EXIT_CODE_JOB_FAILED
 

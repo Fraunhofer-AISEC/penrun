@@ -72,79 +72,79 @@ def _ns(
     return argparse.Namespace(template=template, name_by_fragment=name_by_fragment, json_input=json_input)
 
 
-def test_read_invocation_data_plain_lines_become_their_own_command(
+def test_read_batch_plain_lines_become_their_own_command(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("sys.stdin", io.StringIO("true\nfalse\n"))
 
-    data = cli._read_invocation_data(_ns())
+    batch = cli._read_batch(_ns())
 
-    assert [item.arg0 for item in data.inputs] == ["true", "false"]
-    assert [item.values for item in data.inputs] == [[], []]
-    # No -N: dirname is left for the fallback (each job's own arg0's name).
-    assert [item.dirname for item in data.inputs] == [None, None]
-    assert data.arg0 == "true"
+    assert [job.executable for job in batch.jobs] == ["true", "false"]
+    assert [job.args for job in batch.jobs] == [[], []]
+    # No -N: dirname is left for the fallback (each job's own executable's name).
+    assert [job.dirname for job in batch.jobs] == [None, None]
+    assert batch.executable == "true"
 
 
-def test_read_invocation_data_applies_the_template_to_every_line(
+def test_read_batch_applies_the_template_to_every_line(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("sys.stdin", io.StringIO("a\nb\n"))
 
-    data = cli._read_invocation_data(_ns(template="echo {1}"))
+    batch = cli._read_batch(_ns(template="echo {1}"))
 
-    assert [item.arg0 for item in data.inputs] == ["echo", "echo"]
-    assert [item.values for item in data.inputs] == [["a"], ["b"]]
-    # Every item already carries its own fully-resolved arg0/values, so
-    # InvocationData.arg0 is just an unused fallback and argv stays empty
-    # (a shared argv would get double-applied on top of item.values).
-    assert data.arg0 == "echo"
-    assert data.argv == []
+    assert [job.executable for job in batch.jobs] == ["echo", "echo"]
+    assert [job.args for job in batch.jobs] == [["a"], ["b"]]
+    # Every job already carries its own fully-resolved executable/args, so
+    # Batch.executable is just an unused fallback and shared_args stays
+    # empty (shared_args would get double-applied on top of job.args).
+    assert batch.executable == "echo"
+    assert batch.shared_args == []
 
 
-def test_read_invocation_data_name_by_fragment_uses_the_raw_line_as_dirname(
+def test_read_batch_name_by_fragment_uses_the_raw_line_as_dirname(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("sys.stdin", io.StringIO("a/b\n"))
 
-    data = cli._read_invocation_data(_ns(template="echo {1}", name_by_fragment=True))
+    batch = cli._read_batch(_ns(template="echo {1}", name_by_fragment=True))
 
-    assert data.inputs[0].dirname == "a_b"
+    assert batch.jobs[0].dirname == "a_b"
 
 
-def test_read_invocation_data_skips_blank_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_read_batch_skips_blank_lines(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("sys.stdin", io.StringIO("true\n\n  \nfalse\n"))
 
-    data = cli._read_invocation_data(_ns())
+    batch = cli._read_batch(_ns())
 
-    assert [item.arg0 for item in data.inputs] == ["true", "false"]
+    assert [job.executable for job in batch.jobs] == ["true", "false"]
 
 
-def test_read_invocation_data_skips_unparseable_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_read_batch_skips_unparseable_lines(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("sys.stdin", io.StringIO('echo "unterminated\ntrue\n'))
 
-    data = cli._read_invocation_data(_ns())
+    batch = cli._read_batch(_ns())
 
-    assert [item.arg0 for item in data.inputs] == ["true"]
+    assert [job.executable for job in batch.jobs] == ["true"]
 
 
-def test_read_json_lines_builds_input_items_verbatim() -> None:
+def test_read_json_lines_builds_batch_jobs_verbatim() -> None:
     lines = [
-        '{"arg0": "echo", "values": ["alpha"], "dirname": "alpha"}',
-        '{"arg0": "echo", "values": ["beta"], "dirname": "beta"}',
+        '{"executable": "echo", "args": ["alpha"], "dirname": "alpha"}',
+        '{"executable": "echo", "args": ["beta"], "dirname": "beta"}',
     ]
 
-    inputs = cli._read_json_lines(lines)
+    jobs = cli._read_json_lines(lines)
 
-    assert [item.arg0 for item in inputs] == ["echo", "echo"]
-    assert [item.values for item in inputs] == [["alpha"], ["beta"]]
-    assert [item.dirname for item in inputs] == ["alpha", "beta"]
+    assert [job.executable for job in jobs] == ["echo", "echo"]
+    assert [job.args for job in jobs] == [["alpha"], ["beta"]]
+    assert [job.dirname for job in jobs] == ["alpha", "beta"]
 
 
 def test_read_json_lines_dirname_is_optional() -> None:
-    inputs = cli._read_json_lines(['{"arg0": "true", "values": []}'])
+    jobs = cli._read_json_lines(['{"executable": "true", "args": []}'])
 
-    assert inputs[0].dirname is None
+    assert jobs[0].dirname is None
 
 
 @pytest.mark.parametrize(
@@ -152,9 +152,9 @@ def test_read_json_lines_dirname_is_optional() -> None:
     [
         "not json",
         "{}",
-        '{"values": ["echo"]}',
-        '{"arg0": "echo"}',
-        '{"arg0": "echo", "values": "not-a-list"}',
+        '{"args": ["echo"]}',
+        '{"executable": "echo"}',
+        '{"executable": "echo", "args": "not-a-list"}',
     ],
 )
 def test_read_json_lines_skips_invalid_items_and_logs(line: str, capsys: pytest.CaptureFixture[str]) -> None:
@@ -162,18 +162,18 @@ def test_read_json_lines_skips_invalid_items_and_logs(line: str, capsys: pytest.
     assert "invalid batch item" in capsys.readouterr().err
 
 
-def test_read_invocation_data_json_input_bypasses_the_template(
+def test_read_batch_json_input_bypasses_the_template(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
         "sys.stdin",
-        io.StringIO('{"arg0": "echo", "values": ["hi"], "dirname": "greeting"}\n'),
+        io.StringIO('{"executable": "echo", "args": ["hi"], "dirname": "greeting"}\n'),
     )
 
-    data = cli._read_invocation_data(_ns(json_input=True))
+    batch = cli._read_batch(_ns(json_input=True))
 
-    assert [item.arg0 for item in data.inputs] == ["echo"]
-    assert [item.values for item in data.inputs] == [["hi"]]
-    assert [item.dirname for item in data.inputs] == ["greeting"]
-    assert data.arg0 == "echo"
-    assert data.argv == []
+    assert [job.executable for job in batch.jobs] == ["echo"]
+    assert [job.args for job in batch.jobs] == [["hi"]]
+    assert [job.dirname for job in batch.jobs] == ["greeting"]
+    assert batch.executable == "echo"
+    assert batch.shared_args == []

@@ -53,7 +53,7 @@ class RunRequest:
     # Batch mode picked DEFAULT_BATCH_TEMPLATE_NAMED (jobs nested under the
     # shared scriptname dir) rather than DEFAULT_BATCH_TEMPLATE (jobs named
     # after the plain scriptname) - see -N/--name-by-arg.
-    named_jobs: bool = False
+    group_by_executable: bool = False
     timestamp: str | None = None
     include_env: bool = False
 
@@ -104,7 +104,7 @@ class Runner:
     def _default_template(self, request: RunRequest) -> str:
         if not request.batch:
             return DEFAULT_TEMPLATE
-        if request.named_jobs:
+        if request.group_by_executable:
             return DEFAULT_BATCH_TEMPLATE_NAMED
         return DEFAULT_BATCH_TEMPLATE
 
@@ -131,7 +131,7 @@ class Runner:
             return
         artifactsdir, _ = self._resolve_paths(request)
         run_dir = artifactsdir.parent
-        if request.named_jobs and self._config.artifacts_template is None:
+        if request.group_by_executable and self._config.artifacts_template is None:
             latest_dir = run_dir.parent
         else:
             latest_dir = self._base_dir(request)

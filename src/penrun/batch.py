@@ -34,21 +34,21 @@ class BatchItem:
     # A single batch job's fully-resolved command (cmd[0] is the executable)
     # plus the artifacts directory name it should run under - None falls
     # back to the executable's name, same as a non-batch run (see
-    # Runner._program_name). Resolving InvocationData/BatchItem (the public
-    # api.py shape) into this is api.py's job, not batch.py's.
+    # Runner._program_name). Resolving Batch/BatchJob (the public api.py
+    # shape) into this is api.py's job, not batch.py's.
     cmd: list[str]
     dirname: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
-class BatchOptions:
-    jobs: int = 1
+class ScheduleOptions:
+    max_workers: int = 1
     sleep: float = 0.0
-    until: bool = False
+    fail_fast: bool = False
 
 
 class BatchRunner:
-    def __init__(self, runner: Runner, options: BatchOptions, base_request: RunRequest) -> None:
+    def __init__(self, runner: Runner, options: ScheduleOptions, base_request: RunRequest) -> None:
         self._runner = runner
         self._options = options
         self._base_request = base_request
@@ -61,7 +61,7 @@ class BatchRunner:
         self._base_request = replace(self._base_request, batch=True, timestamp=timestamp_now())
         self._update_latest(items)
 
-        if self._options.jobs > 1:
+        if self._options.max_workers > 1:
             return self._run_parallel(items)
         return self._run_sequential(items)
 
@@ -86,7 +86,7 @@ class BatchRunner:
             log(f"Starting command '{shlex.join(item.cmd)}'.")
             ret = self._runner.run(self._build_request(item))
             if ret != 0:
-                if self._options.until:
+                if self._options.fail_fast:
                     return EXIT_CODE_FAILED_FIRST
                 result = EXIT_CODE_JOB_FAILED
             time.sleep(self._options.sleep)
@@ -141,7 +141,7 @@ class BatchRunner:
             return ret
 
         failed = False
-        with ThreadPoolExecutor(max_workers=self._options.jobs) as executor:
+        with ThreadPoolExecutor(max_workers=self._options.max_workers) as executor:
             futures = []
             for item in items:
                 if stop.is_set():
@@ -153,9 +153,9 @@ class BatchRunner:
                 ret = future.result()
                 if ret is not None and ret != 0:
                     failed = True
-                    if self._options.until:
+                    if self._options.fail_fast:
                         stop.set()
 
         if failed:
-            return EXIT_CODE_FAILED_FIRST if self._options.until else EXIT_CODE_JOB_FAILED
+            return EXIT_CODE_FAILED_FIRST if self._options.fail_fast else EXIT_CODE_JOB_FAILED
         return 0

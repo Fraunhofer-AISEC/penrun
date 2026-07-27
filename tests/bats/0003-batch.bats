@@ -82,8 +82,8 @@ load setup
 }
 
 @test "-J reads newline-delimited JSON objects as ready-made batch items" {
-	run penrun -b -J <<<'{"arg0": "echo", "values": ["alpha"], "dirname": "alpha"}
-{"arg0": "echo", "values": ["beta"], "dirname": "beta"}'
+	run penrun -b -J <<<'{"executable": "echo", "args": ["alpha"], "dirname": "alpha"}
+{"executable": "echo", "args": ["beta"], "dirname": "beta"}'
 
 	[[ "$status" -eq 0 ]]
 
@@ -97,9 +97,9 @@ load setup
 	[[ "$(jq -r '.command | join(" ")' <<<"$meta")" == "echo alpha" ]]
 }
 
-@test "-J allows a different arg0 per job and falls back to its name when dirname is omitted" {
-	run penrun -b -J <<<'{"arg0": "true", "values": []}
-{"arg0": "false", "values": []}'
+@test "-J allows a different executable per job and falls back to its name when dirname is omitted" {
+	run penrun -b -J <<<'{"executable": "true", "args": []}
+{"executable": "false", "args": []}'
 
 	[[ "$status" -eq 1 ]]
 
@@ -111,7 +111,7 @@ load setup
 
 @test "-J skips lines that aren't valid JSON items, but still runs the rest" {
 	run penrun -b -J <<<'not json
-{"arg0": "true", "values": [], "dirname": "ok"}'
+{"executable": "true", "args": [], "dirname": "ok"}'
 
 	[[ "$status" -eq 0 ]]
 	[[ "$output" == *"invalid batch item"* ]]
@@ -122,13 +122,13 @@ load setup
 }
 
 @test "-J combined with -T fails with a usage error" {
-	run penrun -b -J -T 'true {1}' <<<'{"arg0": "true", "values": [], "dirname": "x"}'
+	run penrun -b -J -T 'true {1}' <<<'{"executable": "true", "args": [], "dirname": "x"}'
 
 	[[ "$status" -eq 64 ]]
 }
 
 @test "-J combined with -N still nests jobs under the shared program's directory" {
-	run penrun -b -J -N <<<'{"arg0": "true", "values": [], "dirname": "custom-name"}'
+	run penrun -b -J -N <<<'{"executable": "true", "args": [], "dirname": "custom-name"}'
 
 	[[ "$status" -eq 0 ]]
 
