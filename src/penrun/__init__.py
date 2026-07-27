@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from api import run, run_batched
+from penrun.api import run, run_batched
 
 __all__ = [
     "run",
