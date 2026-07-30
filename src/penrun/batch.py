@@ -61,9 +61,20 @@ class BatchRunner:
         self._base_request = replace(self._base_request, batch=True, timestamp=timestamp_now())
         self._update_latest(items)
 
-        if self._options.max_workers > 1:
-            return self._run_parallel(items)
-        return self._run_sequential(items)
+        try:
+            if self._options.max_workers > 1:
+                return self._run_parallel(items)
+            return self._run_sequential(items)
+        finally:
+            self._log_artifacts_root(items)
+
+    def _log_artifacts_root(self, items: list[BatchItem]) -> None:
+        # Printed once, after every job is done - Runner.run suppresses its
+        # own per-job line in batch mode for exactly this reason. An empty
+        # batch creates no directory, so there is nothing to point at.
+        if items:
+            root = self._runner.batch_artifacts_root(self._build_request(items[0]))
+            log(f"Artifacts directory: {root}")
 
     def _update_latest(self, items: list[BatchItem]) -> None:
         # Point a single top-level LATEST at the run-{timestamp} directory

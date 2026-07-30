@@ -18,6 +18,7 @@ from penrun.artifacts import (
     update_latest_symlink,
 )
 from penrun.config import Config
+from penrun.output import log
 from penrun.process import PipelineSinks, run_pipeline
 
 DEFAULT_TEMPLATE = "{base}/{scriptname}{tagsuffix}/run-{timestamp}"
@@ -98,7 +99,16 @@ class Runner:
         env["PENRUN_COMMAND"] = shlex.join(cmd)
         env["PENRUN_ARTIFACTS"] = str(artifacts.path)
 
-        return self._run_command(artifacts, cmd, env, request, command_template)
+        try:
+            return self._run_command(artifacts, cmd, env, request, command_template)
+        finally:
+            # Batch jobs stay quiet here: BatchRunner prints the one shared
+            # run directory once every job is done, rather than N per-job
+            # lines. In a finally so a command that failed - or timed out,
+            # which raises - still says where its log ended up, which is
+            # precisely when the reader needs it.
+            if not request.batch:
+                log(f"Artifacts directory: {artifacts.path}")
 
     def _placeholders(self, request: RunRequest) -> ArtifactsPlaceholders:
         jobname = request.jobname or self._program_name(request)
@@ -138,6 +148,26 @@ class Runner:
     def _absolute(self, path: Path) -> Path:
         return path if path.is_absolute() else Path.cwd().joinpath(path)
 
+    def batch_artifacts_root(self, request: RunRequest) -> Path:
+        """The single directory a batch's jobs share.
+
+        Per-job directories sit one level below the run-{timestamp} dir in
+        both batch templates - DEFAULT_BATCH_TEMPLATE ends in
+        {jobname}{tagsuffix}, DEFAULT_BATCH_TEMPLATE_NAMED nests {jobname}
+        under {scriptname} - so the shared root is the parent either way.
+        An explicit artifactsdir override collapses that: every job writes
+        into the one directory the caller named, which is then the root.
+
+        Only safe to recompute the path like this because BatchRunner pins
+        request.timestamp for the whole batch; without that, _placeholders
+        would invent a fresh timestamp and name a directory that was never
+        created.
+        """
+        if request.artifactsdir_override is not None:
+            return self._absolute(request.artifactsdir_override)
+        artifactsdir, _ = self._resolve_paths(request, self._placeholders(request))
+        return artifactsdir.parent
+
     def update_batch_latest(self, request: RunRequest) -> None:
         # Batch jobs share one run-{timestamp} directory (see
         # DEFAULT_BATCH_TEMPLATE / DEFAULT_BATCH_TEMPLATE_NAMED), so a
@@ -149,8 +179,7 @@ class Runner:
         # DEFAULT_BATCH_TEMPLATE_NAMED instead.
         if request.artifactsdir_override is not None:
             return
-        artifactsdir, _ = self._resolve_paths(request, self._placeholders(request))
-        run_dir = artifactsdir.parent
+        run_dir = self.batch_artifacts_root(request)
         if request.group_by_executable and self._config.artifacts_template is None:
             latest_dir = run_dir.parent
         else:

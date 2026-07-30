@@ -41,6 +41,18 @@ penrun-artifacts/ls
 `LATEST` always points at the most recent run of that command, regardless of tags or where
 `artifacts_template` places the timestamped directory (see below).
 
+When the work is done, `penrun` reports where it went, on stderr, so the path is one copy-paste
+away without reconstructing it from the template:
+
+```console
+Artifacts directory: /home/you/project/penrun-artifacts/ls/run-20260723-101334.123456
+```
+
+It names the directory the artifacts actually live in, which differs by mode: the run directory
+itself in normal mode, and in batch mode the single `run-<timestamp>` directory the per-job
+directories sit in — printed once when every job has finished, not once per job. It is printed
+even when the command fails or times out, which is when you are most likely to want the log.
+
 `penrun` sets these environment variables for COMMAND:
 
 - `PENRUN_COMMAND` - the command as run, shell-quoted.
