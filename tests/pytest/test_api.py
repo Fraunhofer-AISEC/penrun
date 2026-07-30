@@ -54,6 +54,43 @@ def test_run_without_a_timeout_is_unaffected(tmp_path: Path) -> None:
     assert "error" not in meta
 
 
+def test_run_scriptname_overrides_the_artifacts_directory_name(tmp_path: Path) -> None:
+    options = api.RunOptions(config=Config(artifacts_base=str(tmp_path)), scriptname="hello")
+
+    rc = api.run(["/usr/bin/true"], options)
+
+    assert rc == 0
+    (run_dir,) = (tmp_path / "hello").glob("run-*")
+    assert not (tmp_path / "true").exists()
+    assert (run_dir / "META.json").is_file()
+
+
+def test_run_batched_executable_name_wins_over_options_scriptname(tmp_path: Path) -> None:
+    batch = api.Batch(
+        executable="/usr/bin/true",
+        executable_name="mytool",
+        jobs=[api.BatchJob(args=[], dirname="job-a")],
+    )
+    options = api.RunOptions(config=Config(artifacts_base=str(tmp_path)), scriptname="other")
+
+    rc = api.run_batched(batch, options, group_by_executable=True)
+
+    assert rc == 0
+    (run_dir,) = (tmp_path / "mytool").glob("run-*")
+    assert (run_dir / "job-a").is_dir()
+
+
+def test_run_batched_falls_back_to_options_scriptname_without_executable_name(tmp_path: Path) -> None:
+    batch = api.Batch(executable="/usr/bin/true", jobs=[api.BatchJob(args=[], dirname="job-a")])
+    options = api.RunOptions(config=Config(artifacts_base=str(tmp_path)), scriptname="other")
+
+    rc = api.run_batched(batch, options, group_by_executable=True)
+
+    assert rc == 0
+    (run_dir,) = (tmp_path / "other").glob("run-*")
+    assert (run_dir / "job-a").is_dir()
+
+
 def test_run_batched_uses_each_jobs_dirname(tmp_path: Path) -> None:
     batch = api.Batch(
         executable="true",

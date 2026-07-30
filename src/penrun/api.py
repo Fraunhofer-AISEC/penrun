@@ -18,6 +18,7 @@ __all__ = ["Batch", "BatchJob", "RunOptions", "ScheduleOptions", "run", "run_bat
 class RunOptions:
     config: Config | None = None
     tag: str = ""
+    scriptname: str | None = None
     artifacts_dir: Path | None = None
     artifacts_base: Path | None = None
     chdir: bool = False
@@ -71,6 +72,7 @@ def run(cmd: list[str], options: RunOptions | None = None, *, mirror_to_stdout: 
     request = RunRequest(
         cmd=cmd,
         tag=options.tag,
+        scriptname=options.scriptname,
         artifactsdir_override=options.artifacts_dir,
         base_override=options.artifacts_base,
         chdir=options.chdir,
@@ -102,7 +104,7 @@ def run_batched(
         include_env=options.include_env,
         timeout=options.timeout,
         expand=options.expand,
-        scriptname=batch.executable_name,
+        scriptname=batch.executable_name or options.scriptname,
         group_by_executable=group_by_executable,
     )
     items = [_resolve(batch, job) for job in batch.jobs]
