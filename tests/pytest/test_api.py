@@ -10,6 +10,7 @@ import pytest
 from penrun import api
 from penrun.config import Config
 from penrun.constants import EXIT_CODE_FAILED_FIRST, EXIT_CODE_JOB_FAILED
+from penrun.exceptions import ConfigError
 
 
 def _options(tmp_path: Path) -> api.RunOptions:
@@ -143,6 +144,87 @@ def test_run_batched_aggregates_job_failures(tmp_path: Path) -> None:
     )
 
     assert api.run_batched(batch, _options(tmp_path)) == EXIT_CODE_JOB_FAILED
+
+
+def test_run_expands_artifacts_placeholder_when_opted_in(tmp_path: Path) -> None:
+    options = api.RunOptions(config=Config(artifacts_base=str(tmp_path)), expand=True)
+
+    rc = api.run(["echo", "{artifacts}"], options)
+
+    assert rc == 0
+    (run_dir,) = (tmp_path / "echo").glob("run-*")
+    meta = json.loads((run_dir / "META.json").read_text())
+    assert meta["command"] == ["echo", str(run_dir)]
+
+
+def test_run_expands_template_placeholders_like_tag(tmp_path: Path) -> None:
+    options = api.RunOptions(config=Config(artifacts_base=str(tmp_path)), tag="staging", expand=True)
+
+    rc = api.run(["echo", "tag-{tag}"], options)
+
+    assert rc == 0
+    (run_dir,) = (tmp_path / "echo-staging").glob("run-*")
+    meta = json.loads((run_dir / "META.json").read_text())
+    assert meta["command"] == ["echo", "tag-staging"]
+
+
+def test_run_without_expand_leaves_braces_untouched(tmp_path: Path) -> None:
+    rc = api.run(["echo", "{nope}"], _options(tmp_path))
+
+    assert rc == 0
+    (run_dir,) = (tmp_path / "echo").glob("run-*")
+    meta = json.loads((run_dir / "META.json").read_text())
+    assert meta["command"] == ["echo", "{nope}"]
+
+
+def test_run_expand_rejects_unknown_placeholders(tmp_path: Path) -> None:
+    options = api.RunOptions(config=Config(artifacts_base=str(tmp_path)), expand=True)
+
+    with pytest.raises(ConfigError):
+        api.run(["echo", "{nope}"], options)
+
+
+def test_run_meta_omits_command_template_when_expansion_changed_nothing(tmp_path: Path) -> None:
+    options = api.RunOptions(config=Config(artifacts_base=str(tmp_path)), expand=True)
+
+    rc = api.run(["echo", "literal"], options)
+
+    assert rc == 0
+    (run_dir,) = (tmp_path / "echo").glob("run-*")
+    meta = json.loads((run_dir / "META.json").read_text())
+    assert "command_template" not in meta
+
+
+def test_run_meta_records_command_template_when_expansion_changed_the_argv(tmp_path: Path) -> None:
+    options = api.RunOptions(config=Config(artifacts_base=str(tmp_path)), expand=True)
+
+    rc = api.run(["echo", "{artifacts}"], options)
+
+    assert rc == 0
+    (run_dir,) = (tmp_path / "echo").glob("run-*")
+    meta = json.loads((run_dir / "META.json").read_text())
+    assert meta["command_template"] == ["echo", "{artifacts}"]
+    assert meta["command"] == ["echo", str(run_dir)]
+
+
+def test_run_batched_expands_artifacts_placeholder_per_job(tmp_path: Path) -> None:
+    batch = api.Batch(
+        executable="echo",
+        jobs=[
+            api.BatchJob(args=["{artifacts}"], dirname="job-a"),
+            api.BatchJob(args=["{artifacts}"], dirname="job-b"),
+        ],
+    )
+    options = api.RunOptions(config=Config(artifacts_base=str(tmp_path)), expand=True)
+
+    rc = api.run_batched(batch, options)
+
+    assert rc == 0
+    (run_dir,) = tmp_path.glob("run-*")
+    meta_a = json.loads((run_dir / "job-a" / "META.json").read_text())
+    meta_b = json.loads((run_dir / "job-b" / "META.json").read_text())
+    assert meta_a["command"] == ["echo", str(run_dir / "job-a")]
+    assert meta_b["command"] == ["echo", str(run_dir / "job-b")]
 
 
 def test_run_batched_fail_fast_stops_after_the_first_failure(tmp_path: Path) -> None:

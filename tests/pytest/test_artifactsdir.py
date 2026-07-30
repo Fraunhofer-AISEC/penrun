@@ -12,6 +12,7 @@ from penrun.artifacts import (
     ArtifactsDir,
     ArtifactsPlaceholders,
     RunResult,
+    expand_args,
     now_iso,
     render_artifactsdir,
     timestamp_now,
@@ -61,6 +62,32 @@ def test_render_artifactsdir_substitutes_known_placeholders() -> None:
 def test_render_artifactsdir_rejects_unknown_placeholders() -> None:
     with pytest.raises(ConfigError):
         render_artifactsdir("{base}/{nope}", _placeholders())
+
+
+def test_expand_args_substitutes_placeholders_in_each_argument() -> None:
+    result = expand_args(
+        ["-v", "{artifacts}:{artifacts}:z", "--tag={tag}"],
+        {"artifacts": "/run/here", "tag": "staging"},
+    )
+    assert result == ["-v", "/run/here:/run/here:z", "--tag=staging"]
+
+
+def test_expand_args_leaves_arguments_without_placeholders_untouched() -> None:
+    assert expand_args(["podman", "run", "--rm"], {}) == ["podman", "run", "--rm"]
+
+
+def test_expand_args_double_braces_pass_through_as_literal_braces() -> None:
+    assert expand_args(["jq", "{{a:1}}"], {}) == ["jq", "{a:1}"]
+
+
+def test_expand_args_rejects_unknown_placeholders() -> None:
+    with pytest.raises(ConfigError):
+        expand_args(["{nope}"], {"artifacts": "/run/here"})
+
+
+def test_expand_args_rejects_positional_placeholders() -> None:
+    with pytest.raises(ConfigError):
+        expand_args(["{0}"], {})
 
 
 def test_timestamp_now_matches_the_documented_format() -> None:
@@ -152,6 +179,31 @@ def test_artifactsdir_write_meta_omits_error_when_empty(tmp_path: Path) -> None:
 
     meta = json.loads((tmp_path / "META.json").read_text())
     assert "error" not in meta
+
+
+def test_artifactsdir_write_meta_omits_command_template_by_default(tmp_path: Path) -> None:
+    ArtifactsDir(tmp_path, tmp_path).write_meta(
+        RunResult(command=["true"], start_time="start", end_time="end", exit_code=0)
+    )
+
+    meta = json.loads((tmp_path / "META.json").read_text())
+    assert "command_template" not in meta
+
+
+def test_artifactsdir_write_meta_includes_command_template_when_set(tmp_path: Path) -> None:
+    ArtifactsDir(tmp_path, tmp_path).write_meta(
+        RunResult(
+            command=["podman", "-v", "/run/here:/run/here:z"],
+            command_template=["podman", "-v", "{artifacts}:{artifacts}:z"],
+            start_time="start",
+            end_time="end",
+            exit_code=0,
+        )
+    )
+
+    meta = json.loads((tmp_path / "META.json").read_text())
+    assert meta["command"] == ["podman", "-v", "/run/here:/run/here:z"]
+    assert meta["command_template"] == ["podman", "-v", "{artifacts}:{artifacts}:z"]
 
 
 def test_artifactsdir_update_latest_symlink_points_at_its_own_path(tmp_path: Path) -> None:

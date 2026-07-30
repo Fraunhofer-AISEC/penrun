@@ -25,6 +25,9 @@ class RunOptions:
     # Kill COMMAND and raise a TimeoutError if it runs longer than this many
     # seconds. None (the default) means: never time out.
     timeout: float | None = None
+    # Opt-in expansion of the artifacts placeholders (plus {artifacts}) into
+    # cmd's arguments via str.format - see RunRequest.expand.
+    expand: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +77,7 @@ def run(cmd: list[str], options: RunOptions | None = None, *, mirror_to_stdout: 
         include_env=options.include_env,
         mirror_to_stdout=mirror_to_stdout,
         timeout=options.timeout,
+        expand=options.expand,
     )
     with _lock(config):
         return Runner(config).run(request)
@@ -97,6 +101,7 @@ def run_batched(
         chdir=options.chdir,
         include_env=options.include_env,
         timeout=options.timeout,
+        expand=options.expand,
         scriptname=batch.executable_name,
         group_by_executable=group_by_executable,
     )

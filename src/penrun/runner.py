@@ -11,6 +11,7 @@ from penrun.artifacts import (
     ArtifactsDir,
     ArtifactsPlaceholders,
     RunResult,
+    expand_args,
     now_iso,
     render_artifactsdir,
     timestamp_now,
@@ -48,6 +49,12 @@ class RunRequest:
     scriptname: str | None = None
     jobname: str | None = None
     mirror_to_stdout: bool = True
+    # Opt-in: expand the artifacts placeholders (plus {artifacts}) into cmd
+    # via str.format. Off by default because str.format over every argument
+    # would break `find … -exec foo {} \;`, `jq '{a:1}'` and anything else
+    # with literal braces - existing callers cannot retroactively be asked
+    # to write `{{`.
+    expand: bool = False
     # Set (along with `timestamp`) by BatchRunner so every job of one
     # batch shares a single timestamp and picks DEFAULT_BATCH_TEMPLATE.
     batch: bool = False
@@ -67,30 +74,35 @@ class Runner:
     def run(self, request: RunRequest) -> int:
         cmd = request.cmd
 
-        artifactsdir, latest_dir = self._resolve_paths(request)
+        placeholders = self._placeholders(request)
+        artifactsdir, latest_dir = self._resolve_paths(request, placeholders)
         artifacts = ArtifactsDir(artifactsdir, latest_dir)
         artifacts.create()
+
+        command_template = None
+        if request.expand:
+            expanded = expand_args(cmd, placeholders.as_dict() | {"artifacts": str(artifacts.path)})
+            if expanded != cmd:
+                command_template = cmd
+            cmd = expanded
 
         if request.chdir:
             # The child's cwd is about to become artifacts.path, so a
             # relative executable path (e.g. "./scan.sh") must be resolved
             # against *this* process's cwd now, or the child would look
-            # for it inside artifacts.path instead.
+            # for it inside artifacts.path instead. Done after expansion, so
+            # cmd[0] may itself be templated.
             cmd = _resolve_executable(cmd)
 
         env = os.environ.copy()
         env["PENRUN_COMMAND"] = shlex.join(cmd)
         env["PENRUN_ARTIFACTS"] = str(artifacts.path)
 
-        return self._run_command(artifacts, cmd, env, request)
+        return self._run_command(artifacts, cmd, env, request, command_template)
 
-    def _resolve_paths(self, request: RunRequest) -> tuple[Path, Path]:
-        if request.artifactsdir_override is not None:
-            artifactsdir = self._absolute(request.artifactsdir_override)
-            return artifactsdir, artifactsdir.parent
-
+    def _placeholders(self, request: RunRequest) -> ArtifactsPlaceholders:
         jobname = request.jobname or self._program_name(request)
-        placeholders = ArtifactsPlaceholders(
+        return ArtifactsPlaceholders(
             base=str(self._base_dir(request)),
             scriptname=self._program_name(request),
             tag=request.tag,
@@ -98,6 +110,12 @@ class Runner:
             jobname=jobname,
             timestamp=request.timestamp or timestamp_now(),
         )
+
+    def _resolve_paths(self, request: RunRequest, placeholders: ArtifactsPlaceholders) -> tuple[Path, Path]:
+        if request.artifactsdir_override is not None:
+            artifactsdir = self._absolute(request.artifactsdir_override)
+            return artifactsdir, artifactsdir.parent
+
         template = self._config.artifacts_template or self._default_template(request)
 
         artifactsdir = self._absolute(render_artifactsdir(template, placeholders))
@@ -131,7 +149,7 @@ class Runner:
         # DEFAULT_BATCH_TEMPLATE_NAMED instead.
         if request.artifactsdir_override is not None:
             return
-        artifactsdir, _ = self._resolve_paths(request)
+        artifactsdir, _ = self._resolve_paths(request, self._placeholders(request))
         run_dir = artifactsdir.parent
         if request.group_by_executable and self._config.artifacts_template is None:
             latest_dir = run_dir.parent
@@ -145,6 +163,7 @@ class Runner:
         cmd: list[str],
         env: dict[str, str],
         request: RunRequest,
+        command_template: list[str] | None,
     ) -> int:
         if not request.batch:
             artifacts.update_latest_symlink()
@@ -176,5 +195,6 @@ class Runner:
                     exit_code=exit_code,
                     env=env if request.include_env else None,
                     error=error,
+                    command_template=command_template,
                 )
             )
