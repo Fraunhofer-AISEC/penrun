@@ -209,11 +209,13 @@ class Runner:
         try:
             exit_code = run_pipeline(cmd, env, sinks, cwd=cwd, timeout=request.timeout)
             return exit_code
-        except Exception as e:
-            # Something failed on the Python side (e.g. a timeout) rather
-            # than the command itself - record it in META.json, then let
-            # the caller see the same exception it would've gotten anyway.
-            error = str(e)
+        except BaseException as e:
+            # Something failed on the Python side (a timeout, or a Ctrl-C -
+            # hence BaseException) rather than the command itself: record it
+            # in META.json, then let the caller see the same exception it
+            # would've gotten anyway. KeyboardInterrupt's str() is empty, so
+            # fall back to the class name to keep `error` meaningful.
+            error = str(e) or type(e).__name__
             raise
         finally:
             artifacts.write_meta(

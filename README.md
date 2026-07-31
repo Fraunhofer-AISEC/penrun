@@ -53,6 +53,15 @@ itself in normal mode, and in batch mode the single `run-<timestamp>` directory 
 directories sit in — printed once when every job has finished, not once per job. It is printed
 even when the command fails or times out, which is when you are most likely to want the log.
 
+### Interrupting a run
+
+Ctrl-C stops the batch. No further jobs are scheduled; the jobs already running are given a
+moment to wind down on their own (they sit in the same process group, so they received the
+same SIGINT), and `penrun` then exits `130`. A second Ctrl-C stops waiting and kills those
+children outright — the escape hatch for a job that blocks or ignores SIGINT. Whatever ran
+keeps its artifacts, and an interrupted job's `META.json` records `"exit_code": null` with an
+`error`, the same shape a timeout produces.
+
 `penrun` sets these environment variables for COMMAND:
 
 - `PENRUN_COMMAND` - the command as run, shell-quoted.

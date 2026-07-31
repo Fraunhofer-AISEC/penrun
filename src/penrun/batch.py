@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from penrun.artifacts import timestamp_now
 from penrun.constants import EXIT_CODE_FAILED_FIRST, EXIT_CODE_JOB_FAILED
 from penrun.output import log
+from penrun.process import terminate_running
 from penrun.runner import Runner, RunRequest
 
 
@@ -93,14 +94,18 @@ class BatchRunner:
 
     def _run_sequential(self, items: Iterable[BatchItem]) -> int:
         result = 0
-        for item in items:
-            log(f"Starting command '{shlex.join(item.cmd)}'.")
-            ret = self._runner.run(self._build_request(item))
-            if ret != 0:
-                if self._options.fail_fast:
-                    return EXIT_CODE_FAILED_FIRST
-                result = EXIT_CODE_JOB_FAILED
-            time.sleep(self._options.sleep)
+        try:
+            for item in items:
+                log(f"Starting command '{shlex.join(item.cmd)}'.")
+                ret = self._runner.run(self._build_request(item))
+                if ret != 0:
+                    if self._options.fail_fast:
+                        return EXIT_CODE_FAILED_FIRST
+                    result = EXIT_CODE_JOB_FAILED
+                time.sleep(self._options.sleep)
+        except KeyboardInterrupt:
+            log("Interrupted. Skipping the remaining jobs.")
+            raise
         return result
 
     def _run_parallel(self, items: list[BatchItem]) -> int:
@@ -152,7 +157,12 @@ class BatchRunner:
             return ret
 
         failed = False
-        with ThreadPoolExecutor(max_workers=self._options.max_workers) as executor:
+        # Deliberately not `with ThreadPoolExecutor(...)`: its __exit__ always
+        # shuts down with wait=True, which on Ctrl-C means waiting for every
+        # queued job - the batch would run to completion anyway, and a second
+        # Ctrl-C landed inside __exit__ as a second traceback.
+        executor = ThreadPoolExecutor(max_workers=self._options.max_workers)
+        try:
             futures = []
             for item in items:
                 if stop.is_set():
@@ -166,7 +176,26 @@ class BatchRunner:
                     failed = True
                     if self._options.fail_fast:
                         stop.set()
+        except KeyboardInterrupt:
+            # Only the main thread ever sees Ctrl-C; the workers keep pumping
+            # their children. Stop feeding the queue, then give what is
+            # already running a chance to wind down.
+            stop.set()
+            self._await_interrupted(executor)
+            raise
+        finally:
+            # wait=False: every submitted future has been awaited above, or
+            # deliberately abandoned in the handler - nothing left to block on.
+            executor.shutdown(wait=False)
 
         if failed:
             return EXIT_CODE_FAILED_FIRST if self._options.fail_fast else EXIT_CODE_JOB_FAILED
         return 0
+
+    def _await_interrupted(self, executor: ThreadPoolExecutor) -> None:
+        log("Interrupted. Waiting for the running jobs; press Ctrl-C again to kill them.")
+        try:
+            executor.shutdown(wait=True, cancel_futures=True)
+        except KeyboardInterrupt:
+            killed = terminate_running()
+            log(f"Killing {killed} still-running job(s).")
