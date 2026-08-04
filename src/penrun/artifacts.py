@@ -44,6 +44,16 @@ def render_artifactsdir(template: str, placeholders: ArtifactsPlaceholders) -> P
     return Path(rendered)
 
 
+def expand_args(args: list[str], values: dict[str, str]) -> list[str]:
+    out = []
+    for arg in args:
+        try:
+            out.append(arg.format(**values))
+        except (KeyError, IndexError, ValueError) as e:
+            raise ConfigError(f"invalid placeholder in argument {arg!r}: {e}") from e
+    return out
+
+
 def timestamp_now() -> str:
     return datetime.now().astimezone().strftime("%Y%m%d-%H%M%S.%f")
 
@@ -69,6 +79,11 @@ class RunResult:
     exit_code: int | None
     env: dict[str, str] | None = None
     error: str | None = None
+    # The pre-expansion argv, set only when RunRequest.expand actually
+    # changed it - `command` then records what really ran, this records the
+    # intent, so a log stays diffable across runs whose only difference is
+    # the timestamped path.
+    command_template: list[str] | None = None
 
 
 class ArtifactsDir:
@@ -86,12 +101,12 @@ class ArtifactsDir:
         update_latest_symlink(self._latest_dir.joinpath("LATEST"), self.path)
 
     def write_meta(self, result: RunResult) -> None:
-        meta: dict[str, object] = {
-            "command": result.command,
-            "start_time": result.start_time,
-            "end_time": result.end_time,
-            "exit_code": result.exit_code,
-        }
+        meta: dict[str, object] = {"command": result.command}
+        if result.command_template is not None:
+            meta["command_template"] = result.command_template
+        meta["start_time"] = result.start_time
+        meta["end_time"] = result.end_time
+        meta["exit_code"] = result.exit_code
         if result.env is not None:
             meta["env"] = result.env
         if result.error:

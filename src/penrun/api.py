@@ -18,6 +18,7 @@ __all__ = ["Batch", "BatchJob", "RunOptions", "ScheduleOptions", "run", "run_bat
 class RunOptions:
     config: Config | None = None
     tag: str = ""
+    scriptname: str | None = None
     artifacts_dir: Path | None = None
     artifacts_base: Path | None = None
     chdir: bool = False
@@ -25,6 +26,9 @@ class RunOptions:
     # Kill COMMAND and raise a TimeoutError if it runs longer than this many
     # seconds. None (the default) means: never time out.
     timeout: float | None = None
+    # Opt-in expansion of the artifacts placeholders (plus {artifacts}) into
+    # cmd's arguments via str.format - see RunRequest.expand.
+    expand: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,12 +72,14 @@ def run(cmd: list[str], options: RunOptions | None = None, *, mirror_to_stdout: 
     request = RunRequest(
         cmd=cmd,
         tag=options.tag,
+        scriptname=options.scriptname,
         artifactsdir_override=options.artifacts_dir,
         base_override=options.artifacts_base,
         chdir=options.chdir,
         include_env=options.include_env,
         mirror_to_stdout=mirror_to_stdout,
         timeout=options.timeout,
+        expand=options.expand,
     )
     with _lock(config):
         return Runner(config).run(request)
@@ -97,7 +103,8 @@ def run_batched(
         chdir=options.chdir,
         include_env=options.include_env,
         timeout=options.timeout,
-        scriptname=batch.executable_name,
+        expand=options.expand,
+        scriptname=batch.executable_name or options.scriptname,
         group_by_executable=group_by_executable,
     )
     items = [_resolve(batch, job) for job in batch.jobs]

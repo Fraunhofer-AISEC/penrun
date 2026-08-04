@@ -11,12 +11,14 @@ from penrun.artifacts import (
     ArtifactsDir,
     ArtifactsPlaceholders,
     RunResult,
+    expand_args,
     now_iso,
     render_artifactsdir,
     timestamp_now,
     update_latest_symlink,
 )
 from penrun.config import Config
+from penrun.output import log
 from penrun.process import PipelineSinks, run_pipeline
 
 DEFAULT_TEMPLATE = "{base}/{scriptname}{tagsuffix}/run-{timestamp}"
@@ -48,6 +50,12 @@ class RunRequest:
     scriptname: str | None = None
     jobname: str | None = None
     mirror_to_stdout: bool = True
+    # Opt-in: expand the artifacts placeholders (plus {artifacts}) into cmd
+    # via str.format. Off by default because str.format over every argument
+    # would break `find … -exec foo {} \;`, `jq '{a:1}'` and anything else
+    # with literal braces - existing callers cannot retroactively be asked
+    # to write `{{`.
+    expand: bool = False
     # Set (along with `timestamp`) by BatchRunner so every job of one
     # batch shares a single timestamp and picks DEFAULT_BATCH_TEMPLATE.
     batch: bool = False
@@ -67,30 +75,44 @@ class Runner:
     def run(self, request: RunRequest) -> int:
         cmd = request.cmd
 
-        artifactsdir, latest_dir = self._resolve_paths(request)
+        placeholders = self._placeholders(request)
+        artifactsdir, latest_dir = self._resolve_paths(request, placeholders)
         artifacts = ArtifactsDir(artifactsdir, latest_dir)
         artifacts.create()
+
+        command_template = None
+        if request.expand:
+            expanded = expand_args(cmd, placeholders.as_dict() | {"artifacts": str(artifacts.path)})
+            if expanded != cmd:
+                command_template = cmd
+            cmd = expanded
 
         if request.chdir:
             # The child's cwd is about to become artifacts.path, so a
             # relative executable path (e.g. "./scan.sh") must be resolved
             # against *this* process's cwd now, or the child would look
-            # for it inside artifacts.path instead.
+            # for it inside artifacts.path instead. Done after expansion, so
+            # cmd[0] may itself be templated.
             cmd = _resolve_executable(cmd)
 
         env = os.environ.copy()
         env["PENRUN_COMMAND"] = shlex.join(cmd)
         env["PENRUN_ARTIFACTS"] = str(artifacts.path)
 
-        return self._run_command(artifacts, cmd, env, request)
+        try:
+            return self._run_command(artifacts, cmd, env, request, command_template)
+        finally:
+            # Batch jobs stay quiet here: BatchRunner prints the one shared
+            # run directory once every job is done, rather than N per-job
+            # lines. In a finally so a command that failed - or timed out,
+            # which raises - still says where its log ended up, which is
+            # precisely when the reader needs it.
+            if not request.batch:
+                log(f"Artifacts directory: {artifacts.path}")
 
-    def _resolve_paths(self, request: RunRequest) -> tuple[Path, Path]:
-        if request.artifactsdir_override is not None:
-            artifactsdir = self._absolute(request.artifactsdir_override)
-            return artifactsdir, artifactsdir.parent
-
+    def _placeholders(self, request: RunRequest) -> ArtifactsPlaceholders:
         jobname = request.jobname or self._program_name(request)
-        placeholders = ArtifactsPlaceholders(
+        return ArtifactsPlaceholders(
             base=str(self._base_dir(request)),
             scriptname=self._program_name(request),
             tag=request.tag,
@@ -98,6 +120,12 @@ class Runner:
             jobname=jobname,
             timestamp=request.timestamp or timestamp_now(),
         )
+
+    def _resolve_paths(self, request: RunRequest, placeholders: ArtifactsPlaceholders) -> tuple[Path, Path]:
+        if request.artifactsdir_override is not None:
+            artifactsdir = self._absolute(request.artifactsdir_override)
+            return artifactsdir, artifactsdir.parent
+
         template = self._config.artifacts_template or self._default_template(request)
 
         artifactsdir = self._absolute(render_artifactsdir(template, placeholders))
@@ -120,6 +148,26 @@ class Runner:
     def _absolute(self, path: Path) -> Path:
         return path if path.is_absolute() else Path.cwd().joinpath(path)
 
+    def batch_artifacts_root(self, request: RunRequest) -> Path:
+        """The single directory a batch's jobs share.
+
+        Per-job directories sit one level below the run-{timestamp} dir in
+        both batch templates - DEFAULT_BATCH_TEMPLATE ends in
+        {jobname}{tagsuffix}, DEFAULT_BATCH_TEMPLATE_NAMED nests {jobname}
+        under {scriptname} - so the shared root is the parent either way.
+        An explicit artifactsdir override collapses that: every job writes
+        into the one directory the caller named, which is then the root.
+
+        Only safe to recompute the path like this because BatchRunner pins
+        request.timestamp for the whole batch; without that, _placeholders
+        would invent a fresh timestamp and name a directory that was never
+        created.
+        """
+        if request.artifactsdir_override is not None:
+            return self._absolute(request.artifactsdir_override)
+        artifactsdir, _ = self._resolve_paths(request, self._placeholders(request))
+        return artifactsdir.parent
+
     def update_batch_latest(self, request: RunRequest) -> None:
         # Batch jobs share one run-{timestamp} directory (see
         # DEFAULT_BATCH_TEMPLATE / DEFAULT_BATCH_TEMPLATE_NAMED), so a
@@ -131,8 +179,7 @@ class Runner:
         # DEFAULT_BATCH_TEMPLATE_NAMED instead.
         if request.artifactsdir_override is not None:
             return
-        artifactsdir, _ = self._resolve_paths(request)
-        run_dir = artifactsdir.parent
+        run_dir = self.batch_artifacts_root(request)
         if request.group_by_executable and self._config.artifacts_template is None:
             latest_dir = run_dir.parent
         else:
@@ -145,6 +192,7 @@ class Runner:
         cmd: list[str],
         env: dict[str, str],
         request: RunRequest,
+        command_template: list[str] | None,
     ) -> int:
         if not request.batch:
             artifacts.update_latest_symlink()
@@ -161,11 +209,13 @@ class Runner:
         try:
             exit_code = run_pipeline(cmd, env, sinks, cwd=cwd, timeout=request.timeout)
             return exit_code
-        except Exception as e:
-            # Something failed on the Python side (e.g. a timeout) rather
-            # than the command itself - record it in META.json, then let
-            # the caller see the same exception it would've gotten anyway.
-            error = str(e)
+        except BaseException as e:
+            # Something failed on the Python side (a timeout, or a Ctrl-C -
+            # hence BaseException) rather than the command itself: record it
+            # in META.json, then let the caller see the same exception it
+            # would've gotten anyway. KeyboardInterrupt's str() is empty, so
+            # fall back to the class name to keep `error` meaningful.
+            error = str(e) or type(e).__name__
             raise
         finally:
             artifacts.write_meta(
@@ -176,5 +226,6 @@ class Runner:
                     exit_code=exit_code,
                     env=env if request.include_env else None,
                     error=error,
+                    command_template=command_template,
                 )
             )

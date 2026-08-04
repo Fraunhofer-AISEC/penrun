@@ -15,7 +15,6 @@ from penrun import api
 from penrun import config as config_mod
 from penrun.api import Batch, BatchJob, RunOptions
 from penrun.batch import ScheduleOptions
-from penrun.config import Config
 from penrun.constants import EXIT_CODE_EX_SOFTWARE
 from penrun.exceptions import PenrunError, UsageError
 from penrun.output import log
@@ -167,23 +166,6 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _resolve_config(explicit: str | None) -> Config:
-    if explicit:
-        if explicit != "/dev/null" and not Path(explicit).is_file():
-            raise PenrunError("config does not exist")
-        for key, value in config_mod.find_config_paths().items():
-            os.environ[key] = str(value)
-        if explicit == "/dev/null":
-            return Config()
-        return config_mod.load_config(Path(explicit))
-
-    paths = config_mod.find_config_paths()
-    for key, value in paths.items():
-        os.environ[key] = str(value)
-    chosen = config_mod.select_config_path(paths)
-    return config_mod.load_config(chosen) if chosen else Config()
-
-
 def _sanitize_dirname(name: str) -> str:
     name = name.strip().replace(os.sep, "_")
     if os.altsep:
@@ -257,7 +239,7 @@ def _read_batch(ns: argparse.Namespace) -> Batch:
 
 
 def _run(ns: argparse.Namespace, command: list[str]) -> int:
-    config = _resolve_config(ns.config)
+    config = config_mod.resolve_config(ns.config)
     options = RunOptions(
         config=config,
         tag=ns.tag,

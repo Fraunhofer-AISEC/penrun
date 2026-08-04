@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import os
 import subprocess
 import tomllib
 import types
@@ -10,7 +11,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
 
-from penrun.exceptions import ConfigError
+from penrun.exceptions import ConfigError, PenrunError
 
 CONFIG_FILENAME = ".penrun.toml"
 USER_CONFIG_PATH = Path("~/.config/penrun/config.toml").expanduser()
@@ -64,6 +65,30 @@ def load_config(path: Path) -> Config:
             raise ConfigError(f"invalid config {path}: {e}") from e
 
     return _build_config(path, data)
+
+
+# The search order a caller gets for free: ./.penrun.toml, then the git
+# root's, then ~/.config/penrun/config.toml - first match wins. As a side
+# effect (matching the CLI's long-standing behaviour), every path that was
+# found - not just the chosen one - is exported as PENRUN_PWD_CONF/
+# PENRUN_GIT_ROOT_CONF/PENRUN_USER_CONF so child processes can see the same
+# candidates this process saw.
+def resolve_config(explicit: str | Path | None = None) -> Config:
+    if explicit:
+        path = Path(explicit)
+        if str(path) != "/dev/null" and not path.is_file():
+            raise PenrunError("config does not exist")
+        for key, value in find_config_paths().items():
+            os.environ[key] = str(value)
+        if str(path) == "/dev/null":
+            return Config()
+        return load_config(path)
+
+    paths = find_config_paths()
+    for key, value in paths.items():
+        os.environ[key] = str(value)
+    chosen = select_config_path(paths)
+    return load_config(chosen) if chosen else Config()
 
 
 def _git_root_config() -> Path | None:

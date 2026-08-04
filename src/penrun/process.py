@@ -2,11 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import contextlib
 import io
 import select
 import shlex
 import subprocess
 import sys
+import threading
 import time
 from compression import zstd
 from dataclasses import dataclass
@@ -19,6 +21,31 @@ from penrun.exceptions import CommandNotFoundError
 class PipelineSinks:
     raw_out_path: Path
     mirror_to_stdout: bool
+
+
+# Every child currently being pumped, so an interrupted batch can put them
+# down (see terminate_running). Batch jobs pump from worker threads, hence
+# the lock.
+_running_lock = threading.Lock()
+_running: set[subprocess.Popen[bytes]] = set()
+
+
+def terminate_running() -> int:
+    """Kill every child process currently being pumped; return how many.
+
+    The escape hatch for a second Ctrl-C. Children normally sit in the same
+    process group as us and get the terminal's SIGINT directly, so the first
+    Ctrl-C is usually enough; one that blocks or ignores it would otherwise
+    keep the batch's worker threads - and with them the interpreter's own
+    exit - waiting indefinitely.
+    """
+    with _running_lock:
+        procs = list(_running)
+    for proc in procs:
+        # Racing the child's own exit is expected and fine.
+        with contextlib.suppress(OSError):
+            proc.kill()
+    return len(procs)
 
 
 def run_pipeline(
@@ -36,7 +63,15 @@ def run_pipeline(
         except FileNotFoundError as e:
             raise CommandNotFoundError(cmd[0]) from e
 
-        return _pump(main_proc, comp_out, cmd=cmd, mirror_to_stdout=sinks.mirror_to_stdout, timeout=timeout)
+        with _running_lock:
+            _running.add(main_proc)
+        try:
+            return _pump(
+                main_proc, comp_out, cmd=cmd, mirror_to_stdout=sinks.mirror_to_stdout, timeout=timeout
+            )
+        finally:
+            with _running_lock:
+                _running.discard(main_proc)
 
 
 def _pump(
@@ -69,8 +104,17 @@ def _pump(
             if mirror_to_stdout:
                 sys.stdout.buffer.write(chunk)
                 sys.stdout.buffer.flush()
-    except BrokenPipeError, KeyboardInterrupt:
+    except BrokenPipeError:
+        # Our own stdout went away (`penrun ... | head`); the command itself
+        # is unaffected, so stop mirroring and let it finish normally.
         pass
+    except KeyboardInterrupt:
+        # The child is in our process group and got the same SIGINT, so reap
+        # it and then let the interrupt through. Swallowing it here is what
+        # used to let a batch march on through Ctrl-C, running every
+        # remaining job to completion.
+        main_proc.wait()
+        raise
     finally:
         main_stdout.close()
 

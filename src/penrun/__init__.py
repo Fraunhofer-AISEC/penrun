@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from penrun.api import Batch, BatchJob, RunOptions, ScheduleOptions, run, run_batched
-from penrun.config import Config, load_config
+from penrun.config import Config, load_config, resolve_config
 from penrun.constants import (
     EXIT_CODE_EX_SOFTWARE,
     EXIT_CODE_EX_USAGE,
@@ -27,6 +27,7 @@ __all__ = [
     "ScheduleOptions",
     "UsageError",
     "load_config",
+    "resolve_config",
     "run",
     "run_batched",
 ]
