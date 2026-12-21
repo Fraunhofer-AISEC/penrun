@@ -69,3 +69,11 @@ load setup
 
 	[[ "$(zstdcat penrun-artifacts/echo/LATEST/OUTPUT.zst)" == "hi" ]]
 }
+
+@test "the command doesn't outlive penrun when its output can't be written" {
+	run bash -c 'uv run --project "$1" penrun sh -c "echo \$\$ >pid; echo hi; exec sleep 10" >/dev/full' _ "$PROJECT_DIR"
+
+	[[ "$status" -eq 70 ]]
+	[[ "$output" != *"Traceback"* ]]
+	run ! kill -0 "$(<pid)"
+}

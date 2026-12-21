@@ -330,7 +330,7 @@ def main(argv: list[str] | None = None) -> int:
     except PenrunError as e:
         log(f"error: {e}")
         return e.exit_code
-    except TimeoutError as e:
+    except OSError as e:  # includes TimeoutError
         log(f"error: {e}")
         return EXIT_CODE_EX_SOFTWARE
     except KeyboardInterrupt:

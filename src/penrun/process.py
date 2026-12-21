@@ -101,8 +101,6 @@ def _pump(
                 # select() doubles as the wait: it blocks until either output
                 # arrives or `remaining` elapses, so we don't busy-poll.
                 if remaining <= 0 or not select.select([main_stdout], [], [], remaining)[0]:
-                    main_proc.kill()
-                    main_proc.wait()
                     raise timeout_error
 
             chunk = main_stdout.read(io.DEFAULT_BUFFER_SIZE)
@@ -122,14 +120,18 @@ def _pump(
         try:
             return main_proc.wait(None if deadline is None else max(0.0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
-            main_proc.kill()
-            main_proc.wait()
             raise timeout_error from None
     except KeyboardInterrupt:
         # The child is in our process group and got the same SIGINT, so reap
         # it and then let the interrupt through. Swallowing it here is what
         # used to let a batch march on through Ctrl-C, running every
         # remaining job to completion.
+        main_proc.wait()
+        raise
+    except Exception:
+        # A timeout, or we can't write the output (disk full): nobody would
+        # read from or wait for the command anymore.
+        main_proc.kill()
         main_proc.wait()
         raise
     finally:
