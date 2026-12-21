@@ -87,6 +87,7 @@ def _pump(
 ) -> int:
     assert main_proc.stdout is not None
     main_stdout = main_proc.stdout
+    timeout_error = TimeoutError(f"command timed out after {timeout}s: {shlex.join(cmd)}")
     deadline = time.monotonic() + timeout if timeout is not None else None
 
     try:
@@ -98,7 +99,7 @@ def _pump(
                 if remaining <= 0 or not select.select([main_stdout], [], [], remaining)[0]:
                     main_proc.kill()
                     main_proc.wait()
-                    raise TimeoutError(f"command timed out after {timeout}s: {shlex.join(cmd)}")
+                    raise timeout_error
 
             chunk = main_stdout.read(io.DEFAULT_BUFFER_SIZE)
             if not chunk:
@@ -107,6 +108,14 @@ def _pump(
             if mirror_to_stdout:
                 sys.stdout.buffer.write(chunk)
                 sys.stdout.buffer.flush()
+
+        # The command may close its stdout long before it exits.
+        try:
+            return main_proc.wait(None if deadline is None else max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            main_proc.kill()
+            main_proc.wait()
+            raise timeout_error from None
     except BrokenPipeError:
         # Our own stdout went away (`penrun ... | head`); the command itself
         # is unaffected, so stop mirroring and let it finish normally.

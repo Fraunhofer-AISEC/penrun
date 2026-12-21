@@ -84,3 +84,10 @@ load setup
 	[[ "$output" == *"timed out"* ]]
 	[[ "$(zstdcat penrun-artifacts/sh/LATEST/OUTPUT.zst)" == "hi" ]]
 }
+
+@test "-w kills a command that closed its stdout" {
+	run timeout 5 penrun -w 0.5 sh -c 'exec >&- 2>&-; exec sleep 10'
+
+	[[ "$status" -eq 70 ]]
+	[[ "$output" == *"timed out"* ]]
+}
