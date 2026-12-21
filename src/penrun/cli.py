@@ -221,6 +221,13 @@ def _read_json_lines(lines: list[str]) -> list[BatchJob]:
     return jobs
 
 
+def _template_executable(template: str) -> str:
+    try:
+        return shlex.split(template)[0]
+    except (IndexError, ValueError) as e:
+        raise UsageError(f"invalid template '{template}': {e}") from e
+
+
 def _read_batch(ns: argparse.Namespace) -> Batch:
     lines = [line for line in sys.stdin.read().splitlines() if line.strip()]
     jobs = _read_json_lines(lines) if ns.json_input else _read_text_lines(ns, lines)
@@ -230,7 +237,7 @@ def _read_batch(ns: argparse.Namespace) -> Batch:
     # actually applies here - and shared_args (a *shared* prefix) must stay
     # empty, or it'd get prepended on top of args that are already resolved.
     if not ns.json_input and ns.template:
-        executable = shlex.split(ns.template)[0]
+        executable = _template_executable(ns.template)
     elif jobs and jobs[0].executable is not None:
         executable = jobs[0].executable
     else:

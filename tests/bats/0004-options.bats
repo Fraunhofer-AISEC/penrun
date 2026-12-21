@@ -91,3 +91,13 @@ load setup
 	[[ "$status" -eq 70 ]]
 	[[ "$output" == *"timed out"* ]]
 }
+
+@test "an invalid -T template fails with a usage error" {
+	local template
+	for template in ' ' 'echo "{1}'; do
+		run penrun -b -T "$template" <<<'x'
+
+		[[ "$status" -eq 64 ]]
+		[[ "$output" == *"invalid template"* ]]
+	done
+}
