@@ -14,7 +14,7 @@ from compression import zstd
 from dataclasses import dataclass
 from pathlib import Path
 
-from penrun.exceptions import CommandNotFoundError
+from penrun.exceptions import CommandNotFoundError, PenrunError
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +65,8 @@ def run_pipeline(
             )
         except FileNotFoundError as e:
             raise CommandNotFoundError(cmd[0]) from e
+        except OSError as e:
+            raise PenrunError(f"cannot execute {cmd[0]}: {e.strerror}") from e
 
         with _running_lock:
             _running.add(main_proc)

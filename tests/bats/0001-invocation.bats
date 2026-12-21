@@ -30,3 +30,13 @@ load setup
 	wait "$pid"
 	[[ "$early" == "first" ]]
 }
+
+@test "a file that isn't executable is reported without a traceback" {
+	touch noexec
+
+	run penrun ./noexec
+
+	[[ "$status" -eq 70 ]]
+	[[ "$output" == *"cannot execute ./noexec"* ]]
+	[[ "$output" != *"Traceback"* ]]
+}
