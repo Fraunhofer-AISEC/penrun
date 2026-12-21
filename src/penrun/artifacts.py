@@ -10,6 +10,9 @@ from pathlib import Path
 
 from penrun.exceptions import ConfigError
 
+# Everything str.format raises for a malformed or unknown placeholder.
+_FORMAT_ERRORS = (AttributeError, LookupError, TypeError, ValueError)
+
 
 @dataclass(frozen=True, slots=True)
 class ArtifactsPlaceholders:
@@ -39,7 +42,7 @@ class ArtifactsPlaceholders:
 def render_artifactsdir(template: str, placeholders: ArtifactsPlaceholders) -> Path:
     try:
         rendered = template.format(**placeholders.as_dict())
-    except KeyError as e:
+    except _FORMAT_ERRORS as e:
         raise ConfigError(f"invalid artifacts_template placeholder: {e}") from e
     return Path(rendered)
 
@@ -49,7 +52,7 @@ def expand_args(args: list[str], values: dict[str, str]) -> list[str]:
     for arg in args:
         try:
             out.append(arg.format(**values))
-        except (KeyError, IndexError, ValueError) as e:
+        except _FORMAT_ERRORS as e:
             raise ConfigError(f"invalid placeholder in argument {arg!r}: {e}") from e
     return out
 

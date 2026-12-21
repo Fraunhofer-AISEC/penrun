@@ -101,3 +101,14 @@ load setup
 		[[ "$output" == *"invalid template"* ]]
 	done
 }
+
+@test "an invalid artifacts_template is reported without a traceback" {
+	local template
+	for template in '{nope}' '{0}' '{base' '{base.nope}'; do
+		printf 'artifacts_template = "%s"\n' "$template" >.penrun.toml
+		run penrun true
+
+		[[ "$status" -eq 70 ]]
+		[[ "$output" == *"invalid artifacts_template"* ]]
+	done
+}
