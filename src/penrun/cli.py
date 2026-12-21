@@ -146,9 +146,17 @@ def _split_argv(argv: list[str]) -> tuple[list[str], list[str]]:
         if tok.startswith("--") and tok.partition("=")[0] in value_flags:
             i += 1  # value is attached, e.g. --tag=foo
             continue
-        if len(tok) > _SHORT_FLAG_LEN and tok[0] == "-" and tok[1] != "-" and tok[:2] in value_flags:
-            i += 1  # value is attached, e.g. -tfoo
-            continue
+        if len(tok) > _SHORT_FLAG_LEN and tok[0] == "-" and tok[1] != "-":
+            # Bundled short flags, e.g. -bN. The first one that takes a value
+            # ends the bundle: the rest is its value (-tfoo, -bj2), or the
+            # next token is (-bj 2).
+            rest = tok[1:].lstrip("".join(flag[1] for flag in bool_flags if len(flag) == _SHORT_FLAG_LEN))
+            if not rest:
+                i += 1
+                continue
+            if f"-{rest[0]}" in value_flags:
+                i += 1 if len(rest) > 1 or i + 1 == n else 2
+                continue
 
         break
 

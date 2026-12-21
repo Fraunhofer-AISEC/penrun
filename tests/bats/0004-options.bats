@@ -125,3 +125,13 @@ load setup
 		done
 	done
 }
+
+@test "short options can be combined" {
+	run penrun -bNj2 -T 'echo {1}' <<<$'alpha\nbeta'
+	[[ "$status" -eq 0 ]]
+	[[ -d "penrun-artifacts/echo/LATEST/alpha" ]]
+
+	run penrun -bNT 'printf {1}' <<<'gamma'
+	[[ "$status" -eq 0 ]]
+	[[ -d "penrun-artifacts/printf/LATEST/gamma" ]]
+}
