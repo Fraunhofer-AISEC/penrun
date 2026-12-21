@@ -88,6 +88,8 @@ def _pump(
     assert main_proc.stdout is not None
     main_stdout = main_proc.stdout
     timeout_error = TimeoutError(f"command timed out after {timeout}s: {shlex.join(cmd)}")
+    if sys.stdout is None:  # closed by the caller: `penrun ... >&-`
+        mirror_to_stdout = False
     deadline = time.monotonic() + timeout if timeout is not None else None
 
     try:
@@ -106,8 +108,13 @@ def _pump(
                 break
             comp_out.write(chunk)
             if mirror_to_stdout:
-                sys.stdout.buffer.write(chunk)
-                sys.stdout.buffer.flush()
+                try:
+                    sys.stdout.buffer.write(chunk)
+                    sys.stdout.buffer.flush()
+                except BrokenPipeError:
+                    # Our own stdout went away (`penrun ... | head`); the
+                    # command itself is unaffected, so only stop mirroring.
+                    mirror_to_stdout = False
 
         # The command may close its stdout long before it exits.
         try:
@@ -116,10 +123,6 @@ def _pump(
             main_proc.kill()
             main_proc.wait()
             raise timeout_error from None
-    except BrokenPipeError:
-        # Our own stdout went away (`penrun ... | head`); the command itself
-        # is unaffected, so stop mirroring and let it finish normally.
-        pass
     except KeyboardInterrupt:
         # The child is in our process group and got the same SIGINT, so reap
         # it and then let the interrupt through. Swallowing it here is what
@@ -129,5 +132,3 @@ def _pump(
         raise
     finally:
         main_stdout.close()
-
-    return main_proc.wait()

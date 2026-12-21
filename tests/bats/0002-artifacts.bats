@@ -46,3 +46,26 @@ load setup
 
 	[[ "$(trim_string "$(zstdcat penrun-artifacts/echo/LATEST/OUTPUT.zst)")" == "hans" ]]
 }
+
+@test "OUTPUT.zst is complete even if the reader of our stdout goes away" {
+	local rc
+	rc="$(
+		set +o pipefail
+		{
+			penrun seq 1 300000
+			echo "$?" >rc
+		} | head -n 1 >/dev/null
+		cat rc
+	)"
+
+	[[ "$rc" == "0" ]]
+	[[ "$(zstdcat penrun-artifacts/seq/LATEST/OUTPUT.zst | wc -l)" -eq 300000 ]]
+	[[ "$(jq '.exit_code' penrun-artifacts/seq/LATEST/META.json)" == "0" ]]
+}
+
+@test "a closed stdout doesn't get in the way of the command" {
+	# uv, which our penrun() goes through, would reopen it.
+	command penrun echo hi >&-
+
+	[[ "$(zstdcat penrun-artifacts/echo/LATEST/OUTPUT.zst)" == "hi" ]]
+}

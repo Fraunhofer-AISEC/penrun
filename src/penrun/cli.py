@@ -265,6 +265,20 @@ def _run(ns: argparse.Namespace, command: list[str]) -> int:
     return api.run(command, options)
 
 
+# A reader that went away (`penrun ... | head`) leaves unwritten output in
+# sys.stdout's buffer. The interpreter would fail to flush it on exit and
+# replace our exit code with 120, so point the fd at /dev/null in that case.
+def _discard_broken_stdout() -> None:
+    if sys.stdout is None:
+        return
+    try:
+        sys.stdout.flush()
+    except OSError:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        os.close(devnull)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     own_args, command = _split_argv(argv)
@@ -288,3 +302,5 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_CODE_EX_SOFTWARE
     except KeyboardInterrupt:
         return 128 + signal.SIGINT
+    finally:
+        _discard_broken_stdout()
