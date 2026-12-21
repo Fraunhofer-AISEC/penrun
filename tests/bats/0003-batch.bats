@@ -170,3 +170,18 @@ load setup
 	[[ "$status" -eq 2 ]]
 	[[ ! -e a && ! -e b && ! -e c ]]
 }
+
+@test "-J keeps a job's directory inside the run directory" {
+	run penrun -b -J <<<'{"executable": "true", "args": [], "dirname": "../../escaped"}'
+
+	[[ "$status" -eq 0 ]]
+	[[ ! -e "escaped" ]]
+	[[ -f "penrun-artifacts/LATEST/.._.._escaped/META.json" ]]
+}
+
+@test "-J treats a null dirname like an omitted one" {
+	run penrun -b -J <<<'{"executable": "true", "args": [], "dirname": null}'
+
+	[[ "$status" -eq 0 ]]
+	[[ -f "penrun-artifacts/LATEST/true/META.json" ]]
+}

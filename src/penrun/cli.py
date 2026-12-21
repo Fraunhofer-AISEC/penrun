@@ -213,7 +213,7 @@ def _read_json_lines(lines: list[str]) -> list[BatchJob]:
                 raise TypeError("'args' must be a list")
             executable = str(obj["executable"])
             args = [str(v) for v in obj["args"]]
-            dirname = str(obj["dirname"]) if "dirname" in obj else None
+            dirname = _sanitize_dirname(str(obj["dirname"])) if obj.get("dirname") is not None else None
         except (json.JSONDecodeError, KeyError, TypeError) as e:
             log(f"error: invalid batch item '{line}': {e}")
             continue
