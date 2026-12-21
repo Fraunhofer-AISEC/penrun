@@ -324,7 +324,9 @@ def main(argv: list[str] | None = None) -> int:
         return int(e.code) if isinstance(e.code, int) else 0
 
     try:
-        return _run(namespace, command)
+        exit_code = _run(namespace, command)
+        # subprocess reports death by signal n as -n; exit like a shell would.
+        return exit_code if exit_code >= 0 else 128 - exit_code
     except PenrunError as e:
         log(f"error: {e}")
         return e.exit_code

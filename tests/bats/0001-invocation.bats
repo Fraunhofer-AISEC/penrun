@@ -40,3 +40,9 @@ load setup
 	[[ "$output" == *"cannot execute ./noexec"* ]]
 	[[ "$output" != *"Traceback"* ]]
 }
+
+@test "a command killed by a signal yields the shell's exit code" {
+	run penrun sh -c 'kill -9 $$'
+
+	[[ "$status" -eq 137 ]]
+}
