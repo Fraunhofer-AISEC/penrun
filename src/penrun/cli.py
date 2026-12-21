@@ -8,6 +8,7 @@ import os
 import shlex
 import signal
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -29,7 +30,7 @@ class _OptionSpec:
     dest: str
     takes_value: bool
     help: str
-    type: type = str
+    type: Callable[[str], object] = str
     default: object = None
 
 
