@@ -211,3 +211,31 @@ load setup
 	[[ "$output" != *"Traceback"* ]]
 	[[ -f "penrun-artifacts/LATEST/true/META.json" ]]
 }
+
+@test "batch mode: jobs of the same name get their own numbered directory" {
+	local jobs
+	for jobs in 1 3; do
+		run penrun -b -j "$jobs" -B "out-$jobs" <<<$'echo one\necho two\necho three'
+
+		[[ "$status" -eq 0 ]]
+		[[ "$(zstdcat "out-$jobs/LATEST/echo/OUTPUT.zst")" == "one" ]]
+		[[ "$(zstdcat "out-$jobs/LATEST/echo-2/OUTPUT.zst")" == "two" ]]
+		[[ "$(zstdcat "out-$jobs/LATEST/echo-3/OUTPUT.zst")" == "three" ]]
+	done
+}
+
+@test "batch mode: a numbered directory doesn't clash with a job of that name" {
+	run penrun -b -N -T 'echo {1}' <<<$'a\na\na-2\na'
+
+	[[ "$status" -eq 0 ]]
+	[[ "$(cd penrun-artifacts/echo/LATEST && echo *)" == "a a-2 a-2-2 a-3" ]]
+}
+
+@test "batch mode: jobs don't overwrite each other with a template without {jobname}" {
+	printf 'artifacts_template = "{base}/run-{timestamp}"\n' >.penrun.toml
+
+	run penrun -b <<<$'echo one\necho two'
+
+	[[ "$status" -eq 0 ]]
+	[[ "$(find penrun-artifacts -name OUTPUT.zst | wc -l)" -eq 2 ]]
+}

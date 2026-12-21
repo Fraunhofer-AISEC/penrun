@@ -30,7 +30,8 @@
 # instead - except with -N/--name-by-arg, where jobs are named after their
 # input line rather than the (shared) command, so it defaults to
 # "{base}/{scriptname}{tagsuffix}/run-{timestamp}/{jobname}" (job/datetime/arg)
-# to keep different commands' batches apart.
+# to keep different commands' batches apart. Jobs of one batch that would get
+# the same directory are numbered: echo, echo-2, echo-3.
 #
 # artifacts_template = "{base}/{scriptname}{tagsuffix}/run-{timestamp}"
 

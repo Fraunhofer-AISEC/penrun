@@ -5,9 +5,11 @@
 import shlex
 import threading
 import time
+from collections import Counter
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from penrun.artifacts import timestamp_now
 from penrun.constants import EXIT_CODE_FAILED_FIRST, EXIT_CODE_JOB_FAILED
@@ -61,37 +63,69 @@ class BatchRunner:
         # instead of each picking their own.
         items = list(items)
         self._base_request = replace(self._base_request, batch=True, timestamp=timestamp_now())
-        self._update_latest(items)
+        requests = self._build_requests(items)
+        self._update_latest(requests)
 
         try:
             if self._options.max_workers > 1:
-                return self._run_parallel(items)
-            return self._run_sequential(items)
+                return self._run_parallel(requests)
+            return self._run_sequential(requests)
         finally:
-            self._log_artifacts_root(items)
+            self._log_artifacts_root(requests)
 
-    def _log_artifacts_root(self, items: list[BatchItem]) -> None:
+    def _log_artifacts_root(self, requests: list[RunRequest]) -> None:
         # Printed once, after every job is done - Runner.run suppresses its
         # own per-job line in batch mode for exactly this reason. An empty
         # batch creates no directory, so there is nothing to point at.
-        if items:
-            root = self._runner.batch_artifacts_root(self._build_request(items[0]))
+        if requests:
+            root = self._runner.batch_artifacts_root(requests[0])
             log(f"Artifacts directory: {root}")
 
-    def _update_latest(self, items: list[BatchItem]) -> None:
+    def _update_latest(self, requests: list[RunRequest]) -> None:
         # Point a single top-level LATEST at the run-{timestamp} directory
         # shared by every job of this batch, rather than each job trying
         # to maintain its own (see Runner.update_batch_latest).
-        if items:
-            self._runner.update_batch_latest(self._build_request(items[0]))
+        if requests:
+            self._runner.update_batch_latest(requests[0])
 
-    def _build_request(self, item: BatchItem, *, mirror_to_stdout: bool = True) -> RunRequest:
-        return replace(
-            self._base_request,
-            cmd=item.cmd,
-            jobname=item.dirname,
-            mirror_to_stdout=mirror_to_stdout,
-        )
+    def _build_requests(self, items: list[BatchItem]) -> list[RunRequest]:
+        # Live terminal output is disabled for parallel jobs: interleaved
+        # output is unreadable anyway - only the compressed OUTPUT file is
+        # kept per job.
+        mirror_to_stdout = self._options.max_workers <= 1
+        requests = [
+            replace(
+                self._base_request,
+                cmd=item.cmd,
+                jobname=item.dirname,
+                mirror_to_stdout=mirror_to_stdout,
+            )
+            for item in items
+        ]
+        # An explicit artifacts dir is used as is, by every job.
+        if self._base_request.artifactsdir_override is not None:
+            return requests
+        return self._number_duplicates(requests)
+
+    def _number_duplicates(self, requests: list[RunRequest]) -> list[RunRequest]:
+        # Jobs of the same name must not overwrite each other's artifacts:
+        # echo, echo-2, echo-3. Compares the final paths, as a custom
+        # artifacts_template need not contain {jobname}.
+        out = []
+        taken: set[Path] = set()
+        numbers: Counter[Path] = Counter()
+        for request in requests:
+            unnumbered = self._runner.artifactsdir(request)
+            numbers[unnumbered] += 1
+            while True:
+                numbered = replace(request, dir_number=numbers[unnumbered])
+                path = self._runner.artifactsdir(numbered)
+                if path not in taken:
+                    break
+                numbers[unnumbered] += 1
+            taken.add(path)
+            out.append(numbered)
+        return out
 
     def _run_job(self, request: RunRequest) -> int:
         # A job that can't run or times out (TimeoutError is an OSError) is a
@@ -103,12 +137,12 @@ class BatchRunner:
             log(f"error: {e}")
             return EXIT_CODE_JOB_FAILED
 
-    def _run_sequential(self, items: Iterable[BatchItem]) -> int:
+    def _run_sequential(self, requests: list[RunRequest]) -> int:
         result = 0
         try:
-            for item in items:
-                log(f"Starting command '{shlex.join(item.cmd)}'.")
-                ret = self._run_job(self._build_request(item))
+            for request in requests:
+                log(f"Starting command '{shlex.join(request.cmd)}'.")
+                ret = self._run_job(request)
                 if ret != 0:
                     if self._options.fail_fast:
                         return EXIT_CODE_FAILED_FIRST
@@ -119,11 +153,8 @@ class BatchRunner:
             raise
         return result
 
-    def _run_parallel(self, items: list[BatchItem]) -> int:
-        # Live terminal output is disabled for job control: interleaved
-        # output from parallel jobs is unreadable anyway - only the
-        # compressed OUTPUT file is kept per job.
-        total = len(items)
+    def _run_parallel(self, requests: list[RunRequest]) -> int:
+        total = len(requests)
         start = time.monotonic()
         stop = threading.Event()
         lock = threading.Lock()
@@ -145,7 +176,7 @@ class BatchRunner:
                 f"Success rate: {success_rate}."
             )
 
-        def job(item: BatchItem) -> int | None:
+        def job(request: RunRequest) -> int | None:
             nonlocal active, finished, executed, succeeded
             if stop.is_set():
                 with lock:
@@ -154,9 +185,9 @@ class BatchRunner:
 
             with lock:
                 active += 1
-                progress(f"Scheduling job '{shlex.join(item.cmd)}'.")
+                progress(f"Scheduling job '{shlex.join(request.cmd)}'.")
 
-            ret = self._run_job(self._build_request(item, mirror_to_stdout=False))
+            ret = self._run_job(request)
 
             with lock:
                 active -= 1
@@ -177,10 +208,10 @@ class BatchRunner:
         executor = ThreadPoolExecutor(max_workers=self._options.max_workers)
         try:
             futures = []
-            for item in items:
+            for request in requests:
                 if stop.is_set():
                     break
-                futures.append(executor.submit(job, item))
+                futures.append(executor.submit(job, request))
                 time.sleep(self._options.sleep)
 
             for future in futures:

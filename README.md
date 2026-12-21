@@ -83,7 +83,7 @@ $ printf 'true\nfalse\ntrue\n' | penrun -b
 
 Pass `-T` with a template to turn plain input lines into full commands; `{1}` is replaced with the
 line. Since every job below runs `curl`, add `-N` to name each job's directory after its input line
-instead of the program name - otherwise they'd all land in the same `curl/` directory:
+instead of the program name - otherwise they'd just be numbered, `curl/`, `curl-2/`, and so on:
 
 ```console
 $ printf 'example.com\nexample.org\n' | penrun -b -N -T 'curl -Lo {1}.html https://{1}'
@@ -97,7 +97,8 @@ penrun-artifacts/curl
 
 For programmatic callers that already know each job's command and artifacts directory name, `-J`/`--json`
 reads newline-delimited JSON objects instead of plain lines - one `{"executable": "...", "args": [...],
-"dirname": "..."}` per line (`dirname` is optional, falling back to `executable`'s name):
+"dirname": "..."}` per line (`dirname` is optional, falling back to `executable`'s name; duplicates are numbered,
+`name`, `name-2`, ...):
 
 ```console
 $ printf '%s\n' \

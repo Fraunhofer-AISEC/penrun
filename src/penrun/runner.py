@@ -64,6 +64,9 @@ class RunRequest:
     # after the plain scriptname) - see -N/--name-by-arg.
     group_by_executable: bool = False
     timestamp: str | None = None
+    # Set by BatchRunner to tell apart the jobs of one batch whose artifacts
+    # directory would be the same: a number above 1 is appended to its name.
+    dir_number: int = 1
     include_env: bool = False
     timeout: float | None = None
 
@@ -129,7 +132,14 @@ class Runner:
         template = self._config.artifacts_template or self._default_template(request)
 
         artifactsdir = self._absolute(render_artifactsdir(template, placeholders))
+        if request.dir_number > 1:
+            artifactsdir = artifactsdir.with_name(f"{artifactsdir.name}-{request.dir_number}")
         return artifactsdir, artifactsdir.parent
+
+    def artifactsdir(self, request: RunRequest) -> Path:
+        # Like batch_artifacts_root: only meaningful with a pinned timestamp.
+        artifactsdir, _ = self._resolve_paths(request, self._placeholders(request))
+        return artifactsdir
 
     def _default_template(self, request: RunRequest) -> str:
         if not request.batch:
