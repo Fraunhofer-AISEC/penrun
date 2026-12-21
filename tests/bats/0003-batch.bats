@@ -163,3 +163,10 @@ load setup
 	[[ "$output" != *"Traceback"* ]]
 	[[ -f "penrun-artifacts/echo/LATEST/ok/META.json" ]]
 }
+
+@test "-u with -j stops at a failure while an earlier job is still running" {
+	run penrun -b -u -j 2 <<<$'sleep 2\nfalse\ntouch a\ntouch b\ntouch c'
+
+	[[ "$status" -eq 2 ]]
+	[[ ! -e a && ! -e b && ! -e c ]]
+}

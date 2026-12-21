@@ -163,6 +163,8 @@ class BatchRunner:
                 executed += 1
                 if ret == 0:
                     succeeded += 1
+                elif self._options.fail_fast:
+                    stop.set()
                 progress("Job terminated.")
             return ret
 
@@ -184,8 +186,6 @@ class BatchRunner:
                 ret = future.result()
                 if ret is not None and ret != 0:
                     failed = True
-                    if self._options.fail_fast:
-                        stop.set()
         except KeyboardInterrupt:
             # Only the main thread ever sees Ctrl-C; the workers keep pumping
             # their children. Stop feeding the queue, then give what is
