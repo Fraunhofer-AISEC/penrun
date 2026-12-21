@@ -24,10 +24,10 @@ class FileLock:
         try:
             fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            log(f"Could not aquire lock {self._path}")
+            log(f"Could not acquire lock {self._path}")
             log("Waiting for lock…")
             fcntl.flock(self._fd, fcntl.LOCK_EX)
-            log("… aquired lock.")
+            log("… acquired lock.")
 
         return self
 
