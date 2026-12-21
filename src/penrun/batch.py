@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 
 from penrun.artifacts import timestamp_now
 from penrun.constants import EXIT_CODE_FAILED_FIRST, EXIT_CODE_JOB_FAILED
+from penrun.exceptions import PenrunError
 from penrun.output import log
 from penrun.process import terminate_running
 from penrun.runner import Runner, RunRequest
@@ -92,12 +93,21 @@ class BatchRunner:
             mirror_to_stdout=mirror_to_stdout,
         )
 
+    def _run_job(self, request: RunRequest) -> int:
+        # A job that can't run or times out (TimeoutError is an OSError) is a
+        # failed job like any other; it must not take the batch down.
+        try:
+            return self._runner.run(request)
+        except (PenrunError, OSError) as e:
+            log(f"error: {e}")
+            return EXIT_CODE_JOB_FAILED
+
     def _run_sequential(self, items: Iterable[BatchItem]) -> int:
         result = 0
         try:
             for item in items:
                 log(f"Starting command '{shlex.join(item.cmd)}'.")
-                ret = self._runner.run(self._build_request(item))
+                ret = self._run_job(self._build_request(item))
                 if ret != 0:
                     if self._options.fail_fast:
                         return EXIT_CODE_FAILED_FIRST
@@ -145,7 +155,7 @@ class BatchRunner:
                 active += 1
                 progress(f"Scheduling job '{shlex.join(item.cmd)}'.")
 
-            ret = self._runner.run(self._build_request(item, mirror_to_stdout=False))
+            ret = self._run_job(self._build_request(item, mirror_to_stdout=False))
 
             with lock:
                 active -= 1

@@ -152,7 +152,8 @@ penrun.run_batched(batch, options)
 
 Errors raise `penrun.PenrunError` subclasses (e.g. `penrun.CommandNotFoundError`, `penrun.ConfigError`,
 each carrying a matching `.exit_code`) instead of exiting the process. If `RunOptions.timeout`/`-w` fires,
-COMMAND is killed and Python's built-in `TimeoutError` is raised instead.
+COMMAND is killed and Python's built-in `TimeoutError` is raised instead. In a batch, a job that fails this
+way is logged and counts as a failed job; the remaining jobs still run.
 
 ## Configuration
 

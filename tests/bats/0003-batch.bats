@@ -136,3 +136,30 @@ load setup
 	run_dir="$(readlink penrun-artifacts/true/LATEST)"
 	[[ -d "penrun-artifacts/true/${run_dir}/custom-name" ]]
 }
+
+@test "batch mode: a missing command doesn't stop the rest" {
+	run penrun -b <<<$'does-not-exist-xyz\ntrue'
+
+	[[ "$status" -eq 1 ]]
+	[[ "$output" == *"command not found: does-not-exist-xyz"* ]]
+	[[ -f "penrun-artifacts/LATEST/true/META.json" ]]
+}
+
+@test "batch mode: a job that times out doesn't stop the rest" {
+	run penrun -b -w 0.5 <<<$'sleep 10\ntrue'
+
+	[[ "$status" -eq 1 ]]
+	[[ "$output" == *"timed out"* ]]
+	[[ -f "penrun-artifacts/LATEST/true/META.json" ]]
+}
+
+@test "batch mode: a directory name that is too long only fails its own job" {
+	local long
+	long="$(printf 'a%.0s' {1..300})"
+
+	run penrun -b -N -T 'echo {1}' <<<"$long"$'\nok'
+
+	[[ "$status" -eq 1 ]]
+	[[ "$output" != *"Traceback"* ]]
+	[[ -f "penrun-artifacts/echo/LATEST/ok/META.json" ]]
+}
