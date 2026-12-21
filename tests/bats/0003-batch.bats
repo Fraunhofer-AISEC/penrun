@@ -201,3 +201,13 @@ load setup
 	[[ "$rc" == "0" ]]
 	[[ -e a && -e b ]]
 }
+
+@test "-J: a NUL byte in an item only fails its own job" {
+	run penrun -b -J <<<'{"executable": "echo", "args": ["\u0000"]}
+{"executable": "true", "args": [], "dirname": "a\u0000b"}
+{"executable": "true", "args": []}'
+
+	[[ "$status" -eq 1 ]]
+	[[ "$output" != *"Traceback"* ]]
+	[[ -f "penrun-artifacts/LATEST/true/META.json" ]]
+}

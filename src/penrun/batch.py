@@ -95,10 +95,11 @@ class BatchRunner:
 
     def _run_job(self, request: RunRequest) -> int:
         # A job that can't run or times out (TimeoutError is an OSError) is a
-        # failed job like any other; it must not take the batch down.
+        # failed job like any other; it must not take the batch down. A NUL
+        # byte in an argument or a path is a ValueError.
         try:
             return self._runner.run(request)
-        except (PenrunError, OSError) as e:
+        except (PenrunError, OSError, ValueError) as e:
             log(f"error: {e}")
             return EXIT_CODE_JOB_FAILED
 
