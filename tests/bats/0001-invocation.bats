@@ -13,3 +13,20 @@ load setup
 
 	[[ -d "penrun-artifacts" ]]
 }
+
+@test "output is mirrored while the command is still running" {
+	penrun sh -c 'echo first; while [ ! -e seen ]; do sleep 0.1; done' >live &
+	local pid=$!
+
+	local i
+	for ((i = 0; i < 50; i++)); do
+		[[ -s live ]] && break
+		sleep 0.1
+	done
+	local early
+	early="$(<live)"
+
+	touch seen
+	wait "$pid"
+	[[ "$early" == "first" ]]
+}

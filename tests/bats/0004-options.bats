@@ -76,3 +76,11 @@ load setup
 	meta="$(<penrun-artifacts/true/LATEST/META.json)"
 	[[ "$(jq 'has("error")' <<<"$meta")" == "false" ]]
 }
+
+@test "-w kills a command that printed something before it hung" {
+	run timeout 5 penrun -w 0.5 sh -c 'echo hi; exec sleep 10'
+
+	[[ "$status" -eq 70 ]]
+	[[ "$output" == *"timed out"* ]]
+	[[ "$(zstdcat penrun-artifacts/sh/LATEST/OUTPUT.zst)" == "hi" ]]
+}

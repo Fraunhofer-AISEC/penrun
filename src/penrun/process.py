@@ -57,8 +57,11 @@ def run_pipeline(
 ) -> int:
     with zstd.open(sinks.raw_out_path, mode="wb") as comp_out:
         try:
+            # bufsize=0: a buffered read() blocks until its buffer is full, which
+            # delays the mirrored output and lets a quiet command outlive its
+            # timeout.
             main_proc = subprocess.Popen(
-                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=cwd
+                cmd, bufsize=0, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=cwd
             )
         except FileNotFoundError as e:
             raise CommandNotFoundError(cmd[0]) from e
