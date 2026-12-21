@@ -38,8 +38,8 @@ penrun-artifacts/ls
     └── OUTPUT.zst # combined stdout+stderr, zstd-compressed
 ```
 
-`LATEST` always points at the most recent run of that command, regardless of tags or where
-`artifacts_template` places the timestamped directory (see below).
+`LATEST` points at the most recent run next to it. A tag (`-t`) gets its own directory, `<command>-<tag>/`,
+with its own `LATEST`.
 
 When the work is done, `penrun` reports where it went, on stderr, so the path is one copy-paste
 away without reconstructing it from the template:
