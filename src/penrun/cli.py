@@ -297,17 +297,18 @@ def _run(ns: argparse.Namespace, command: list[str]) -> int:
 
 
 # A reader that went away (`penrun ... | head`) leaves unwritten output in
-# sys.stdout's buffer. The interpreter would fail to flush it on exit and
+# the stream's buffer. The interpreter would fail to flush it on exit and
 # replace our exit code with 120, so point the fd at /dev/null in that case.
-def _discard_broken_stdout() -> None:
-    if sys.stdout is None:
-        return
-    try:
-        sys.stdout.flush()
-    except OSError:
-        devnull = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(devnull, sys.stdout.fileno())
-        os.close(devnull)
+def _discard_broken_streams() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if stream is None:
+            continue
+        try:
+            stream.flush()
+        except OSError:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, stream.fileno())
+            os.close(devnull)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -336,4 +337,4 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 128 + signal.SIGINT
     finally:
-        _discard_broken_stdout()
+        _discard_broken_streams()

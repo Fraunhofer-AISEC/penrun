@@ -185,3 +185,19 @@ load setup
 	[[ "$status" -eq 0 ]]
 	[[ -f "penrun-artifacts/LATEST/true/META.json" ]]
 }
+
+@test "batch mode runs every job even if nobody reads our messages" {
+	local rc
+	rc="$(
+		set +o pipefail
+		{
+			sleep 0.5
+			penrun -b <<<$'touch a\ntouch b' 2>&1
+			echo "$?" >rc
+		} | true
+		cat rc
+	)"
+
+	[[ "$rc" == "0" ]]
+	[[ -e a && -e b ]]
+}
