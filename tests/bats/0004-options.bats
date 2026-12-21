@@ -135,3 +135,10 @@ load setup
 	[[ "$status" -eq 0 ]]
 	[[ -d "penrun-artifacts/printf/LATEST/gamma" ]]
 }
+
+@test "-b combined with a command fails with a usage error" {
+	run penrun -b touch ignored <<<'touch ran'
+
+	[[ "$status" -eq 64 ]]
+	[[ ! -e ran && ! -e ignored ]]
+}

@@ -281,6 +281,8 @@ def _run(ns: argparse.Namespace, command: list[str]) -> int:
     )
 
     if ns.batch:
+        if command:
+            raise UsageError("-b reads the commands from stdin, it can't be combined with a command")
         if ns.json_input and ns.template:
             raise UsageError("-J can't be combined with -T")
         batch = _read_batch(ns)
