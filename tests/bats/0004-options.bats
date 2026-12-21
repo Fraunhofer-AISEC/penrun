@@ -112,3 +112,16 @@ load setup
 		[[ "$output" == *"invalid artifacts_template"* ]]
 	done
 }
+
+@test "-S and -w reject values that are no usable duration" {
+	local option value
+	for option in -S -w; do
+		for value in -1 nan inf 1e300; do
+			run penrun -b "$option$value" <<<'touch ran'
+
+			[[ "$status" -eq 2 ]]
+			[[ "$output" == *"not a valid number of seconds"* ]]
+			[[ ! -e ran ]]
+		done
+	done
+}

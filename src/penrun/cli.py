@@ -8,6 +8,7 @@ import os
 import shlex
 import signal
 import sys
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,13 @@ from penrun.output import log
 _SHORT_FLAG_LEN = len("-x")
 
 
+def _seconds(value: str) -> float:
+    seconds = float(value)
+    if not 0 <= seconds <= threading.TIMEOUT_MAX:
+        raise argparse.ArgumentTypeError(f"not a valid number of seconds: {value}")
+    return seconds
+
+
 @dataclass(frozen=True, slots=True)
 class _OptionSpec:
     short: str
@@ -36,7 +44,13 @@ class _OptionSpec:
 
 OPTIONS: tuple[_OptionSpec, ...] = (
     _OptionSpec(
-        "-S", "--sleep", "sleep", True, "Sleep this time between jobs (batch mode)", type=float, default=0.0
+        "-S",
+        "--sleep",
+        "sleep",
+        True,
+        "Sleep this time between jobs (batch mode)",
+        type=_seconds,
+        default=0.0,
     ),
     _OptionSpec(
         "-T", "--template", "template", True, "A command template; {1} is the input line, may repeat"
@@ -95,7 +109,7 @@ OPTIONS: tuple[_OptionSpec, ...] = (
         "timeout",
         True,
         "Kill COMMAND and raise a TimeoutError if it runs longer than this many seconds",
-        type=float,
+        type=_seconds,
     ),
 )
 
