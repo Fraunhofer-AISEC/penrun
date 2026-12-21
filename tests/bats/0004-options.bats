@@ -142,3 +142,11 @@ load setup
 	[[ "$status" -eq 64 ]]
 	[[ ! -e ran && ! -e ignored ]]
 }
+
+@test "-b combined with -d fails with a usage error" {
+	run penrun -b -d out <<<'touch ran'
+
+	[[ "$status" -eq 64 ]]
+	[[ "$output" == *"can't be combined with -d"* ]]
+	[[ ! -e ran && ! -e out ]]
+}

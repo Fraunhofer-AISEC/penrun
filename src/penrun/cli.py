@@ -58,7 +58,7 @@ OPTIONS: tuple[_OptionSpec, ...] = (
     _OptionSpec("-b", "--batch", "batch", False, "Batched mode: read commands from stdin", default=False),
     _OptionSpec("-B", "--base-dir", "base", True, "Use BASE as the penrun-artifacts base dir"),
     _OptionSpec("-c", "--config", "config", True, "Use this config file exclusively"),
-    _OptionSpec("-d", "--artifacts-dir", "dir", True, "Use artifactsdir DIR"),
+    _OptionSpec("-d", "--artifacts-dir", "dir", True, "Use artifactsdir DIR (not in batch mode)"),
     _OptionSpec(
         "-e",
         "--include-env",
@@ -283,6 +283,8 @@ def _run(ns: argparse.Namespace, command: list[str]) -> int:
     if ns.batch:
         if command:
             raise UsageError("-b reads the commands from stdin, it can't be combined with a command")
+        if ns.dir:
+            raise UsageError("-b can't be combined with -d, the jobs would overwrite each other's artifacts")
         if ns.json_input and ns.template:
             raise UsageError("-J can't be combined with -T")
         batch = _read_batch(ns)
